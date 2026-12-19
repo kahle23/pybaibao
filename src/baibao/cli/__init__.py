@@ -12,6 +12,7 @@ from .autotest_command import AutotestCommand
 from .help_command import BaibaoHelpCommand
 from .kbase_command import KbaseInitCommand
 from .ocr_command import OcrCommand
+from .oss_command import OssCommand
 from .path_command import PythonPathSetupCommand
 from .pip_command import PipInstallCommand, PipUpgradeCommand
 from .plan_task_command import PlanTaskCommand
@@ -40,4 +41,5 @@ command_manager.register(RdbCommand())
 command_manager.register(AgentMemoryCommand())
 command_manager.register(PlanTaskCommand())
 command_manager.register(AutotestCommand())
+command_manager.register(OssCommand())
 command_manager.register(WorkItemCommand())
