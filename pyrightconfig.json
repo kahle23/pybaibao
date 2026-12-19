@@ -10,5 +10,10 @@
   ],
   "reportMissingImports": "error",
   "reportMissingTypeStubs": "none",
-  "reportUnnecessaryIsInstance": "none"
+  "reportUnnecessaryIsInstance": "none",
+  // tests 白盒访问被测模块的私有成员是有意为之：只对 tests 放行，不逐处 ignore、不全仓关规则。
+  // 执行环境的导入根是它自己的 root（tests/），测试之间按 tests.xxx 互相导入要项目根也在导入路径上
+  "executionEnvironments": [
+    { "root": "tests", "extraPaths": ["src", "."], "reportPrivateUsage": "none" }
+  ]
 }

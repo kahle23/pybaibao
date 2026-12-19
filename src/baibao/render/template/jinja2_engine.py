@@ -16,6 +16,22 @@ from pykunlun.util import modutil
 from ._template import TemplateEngine
 
 
+def _syntax_error_text(error: 'jinja2.TemplateSyntaxError') -> str:
+    """
+    把 Jinja2 的模板语法错误写成一句话：模板名（拿得到时）、行号、原话。
+
+    Jinja2 的异常转成字符串时不带行号，写模板的人没法按行号改，所以这里自己拼。
+
+    Args:
+        error: Jinja2 解析模板时抛出的语法错误。
+
+    Returns:
+        给人看的错误描述，如「模板语法错误: 第 3 行 unexpected '}'」。
+    """
+    parts = [error.filename or error.name or '', f'第 {error.lineno} 行' if error.lineno else '', error.message]
+    return '模板语法错误: ' + ' '.join(part for part in parts if part)
+
+
 class Jinja2Engine(TemplateEngine):
     """
     基于 Jinja2 库的模板引擎策略实现。
@@ -214,15 +230,27 @@ class Jinja2Engine(TemplateEngine):
             **kwargs: 模板变量，以关键字参数形式传入。
 
         Raises:
-            ValueError: 模板语法错误或变量缺失。
+            ValueError: 模板语法错误（信息里带模板名和行号），或模板里用了没传的变量（信息里带变量名）。
             OSError: 流读写失败。
         """
+        # 模块顶部只在 TYPE_CHECKING 下导入 jinja2，运行时要用它的异常类，就地再导一次
+        import jinja2
+
         template_string = input_stream.read()
         try:
             template = self._env.from_string(template_string)
-        except Exception as e:
-            raise ValueError(f"模板语法错误: {e}")
-        for chunk in template.generate(**kwargs):
-            output_stream.write(chunk)
+        except jinja2.TemplateSyntaxError as error:
+            raise ValueError(_syntax_error_text(error)) from error
+        except Exception as error:
+            raise ValueError(f"模板语法错误: {error}") from error
+        # 渲染是逐块产出的：变量缺失、被继承或包含的模板有语法错误，都要到这一步才报出来。
+        # 接口约定这两类都抛 ValueError，不把 Jinja2 自己的异常类型漏给调用方
+        try:
+            for chunk in template.generate(**kwargs):
+                output_stream.write(chunk)
+        except jinja2.UndefinedError as error:
+            raise ValueError(f"模板变量缺失: {error}") from error
+        except jinja2.TemplateSyntaxError as error:
+            raise ValueError(_syntax_error_text(error)) from error
         output_stream.flush()
 

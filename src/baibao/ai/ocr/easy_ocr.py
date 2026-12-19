@@ -6,7 +6,7 @@ EasyOCR 策略实现模块。
 本模块仅负责调用引擎并将结果映射为 :class:`OcrResult`。
 """
 
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 from pykunlun.ai.ocr import OcrCfg, OcrEngine, OcrResult
 from pykunlun.system import pip
@@ -81,7 +81,9 @@ class EasyOcr(OcrEngine):
         super().__init__(cfg)
 
         try:
-            import easyocr
+            # easyocr 是重型可选依赖，检查环境不装（mypy 走 overrides 豁免）；
+            # pyright 无按模块豁免机制，缺包报错在此行级豁免
+            import easyocr  # pyright: ignore[reportMissingImports]
         except ImportError:
             success, msg = pip.install('easyocr')
             if not success:
@@ -89,11 +91,13 @@ class EasyOcr(OcrEngine):
                     f"easyocr 库未安装，自动安装失败: {msg}\n"
                     "请手动运行: pip install easyocr"
                 )
-            import easyocr
+            import easyocr  # pyright: ignore[reportMissingImports]
 
         self._langs: list[str] = langs_from_code(cfg.lang)
         self._gpu: bool = cfg.gpu
-        self._reader = easyocr.Reader(
+        # easyocr 无类型标注（项目不做 stubs）：实例收口为显式 Any——
+        # reportUnknown* 只报 Unknown、不报显式 Any；返回结构在用到处按真实形状注解。
+        self._reader: Any = easyocr.Reader(  # pyright: ignore[reportUnknownMemberType]
             lang_list=self._langs,
             gpu=self._gpu,
         )
@@ -108,7 +112,7 @@ class EasyOcr(OcrEngine):
         """获取是否启用 GPU 加速。``True`` 表示启用，``False`` 表示使用 CPU。"""
         return self._gpu
 
-    def _recognize_array(self, image: 'np.ndarray') -> list[OcrResult]:
+    def _recognize_array(self, image: 'np.ndarray[Any, np.dtype[Any]]') -> list[OcrResult]:
         """
         调用 EasyOCR 识别图像数组。
 
@@ -121,7 +125,7 @@ class EasyOcr(OcrEngine):
         Returns:
             :class:`OcrResult` 对象列表。
         """
-        result = self._reader.readtext(image)
+        result: list[tuple[list[tuple[int, int]], str, float]] = self._reader.readtext(image)
         return [
             OcrResult(
                 text=text,
