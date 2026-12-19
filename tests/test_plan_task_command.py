@@ -4,6 +4,7 @@ import argparse
 import os
 import tempfile
 import unittest
+from collections.abc import Generator
 from contextlib import contextmanager
 from pathlib import Path
 from unittest import mock
@@ -12,7 +13,7 @@ from baibao.cli import plan_task_command as ptc
 
 
 @contextmanager
-def _scoped_env(**kwargs: str | None):
+def _scoped_env(**kwargs: str | None) -> Generator[None, None, None]:
     """临时增删环境变量（值为 None 表示确保不存在），退出时还原。"""
     originals = {k: os.environ.get(k) for k in kwargs}
     for k, v in kwargs.items():
@@ -31,7 +32,9 @@ def _scoped_env(**kwargs: str | None):
 
 
 @contextmanager
-def _config_env(cwd_files: dict[str, str], home_files: dict[str, str] | None = None):
+def _config_env(
+    cwd_files: dict[str, str], home_files: dict[str, str] | None = None,
+) -> Generator[None, None, None]:
     """隔离 _load_config 的两个搜索目录：cwd 放 cwd_files，home（expanduser）放 home_files。
 
     同时清空模块级配置缓存，保证探测的是本次给定的目录。

@@ -18,6 +18,7 @@ from .plan_task_command import PlanTaskCommand
 from .pypr_command import PyCleanCommand
 from .rdb_command import RdbCommand
 from .rdb_dump_command import RdbDumpCommand
+from .work_item_command import WorkItemCommand
 
 __all__ = ['command_manager']
 
@@ -39,3 +40,4 @@ command_manager.register(RdbCommand())
 command_manager.register(AgentMemoryCommand())
 command_manager.register(PlanTaskCommand())
 command_manager.register(AutotestCommand())
+command_manager.register(WorkItemCommand())
