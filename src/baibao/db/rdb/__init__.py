@@ -31,7 +31,7 @@ import json
 import logging
 import sqlite3
 from datetime import datetime
-from typing import Any
+from typing import Any, cast
 
 from pykunlun.db import (
     RdbBackupService,
@@ -55,12 +55,42 @@ log = logging.getLogger(__name__)
 sqlite3.register_adapter(datetime, lambda dt: dt.isoformat())
 
 # region ======== 配置加载 ========
-
 _config_loaded = False
 
 
+def _normalize_aliases(value: Any, instance_name: str) -> list[str]:
+    """校验并归一化配置中的 ``aliases`` 字段（内部工具）。
+
+    只告警不报错：形状不对的项降级跳过，不影响实例本身的注册。
+
+    - 非 ``None`` 且不是列表 → warning，当成空列表；
+    - 列表中非字符串或纯空白的项 → warning，跳过该项；
+    - 合法项去首尾空白后返回。
+    """
+    if value is None:
+        return []
+    if not isinstance(value, list):
+        log.warning(
+            "实例 '%s' 的 aliases 字段应为字符串数组，实际为 %s，已忽略该字段",
+            instance_name, type(value).__name__,
+        )
+        return []
+    aliases: list[str] = []
+    # isinstance 收窄出的裸 list 在 pyright 下是 list[Unknown]，转成 Any 再逐项校验
+    for item in cast(Any, value):
+        if not isinstance(item, str) or not item.strip():
+            log.warning("实例 '%s' 的 aliases 含非法项（非字符串或空白串）: %r，已跳过", instance_name, item)
+            continue
+        aliases.append(item.strip())
+    return aliases
+
+
 def _config_loader(manager: RdbManager, name: str) -> None:
-    """配置加载器，注册客户端类并从 .baibao/rdb.config 加载配置，只执行一次。"""
+    """配置加载器，注册客户端类并从 .baibao/rdb.config 加载配置，只执行一次。
+
+    每个实例单独加载：某个实例配置有误时打 error 日志（写明实例名与原因）并跳过，
+    继续注册后续实例，不让单个坏实例拖垮整份配置。
+    """
     global _config_loaded
     if _config_loaded:
         return
@@ -71,23 +101,28 @@ def _config_loader(manager: RdbManager, name: str) -> None:
     manager.register_client_class(PostgresqlClient)
     manager.register_client_class(SqliteClient)
 
-    # 从配置文件加载实例
+    # 从配置文件读取（顶层读取/解析失败按 warning 处理，不影响管理器可用）
     try:
         content = fileutil.read_text(".baibao/rdb.config",
                            search_dirs=[ResolveType.CURRENT, ResolveType.USER])
         config: dict[str, dict[str, Any]] = json.loads(content)
-        for n, cfg_data in config.items():
-            cfg = RdbCfg(**cfg_data)
-            manager.register(n, cfg)
     except Exception as e:
         log.warning("Failed to load rdb config: %s", e)
+        return
 
-
+    # 逐实例注册：单实例失败只影响自己
+    for n, cfg_data in config.items():
+        try:
+            cfg_data = dict(cfg_data)
+            aliases = _normalize_aliases(cfg_data.pop('aliases', None), n)
+            cfg = RdbCfg(**cfg_data, aliases=aliases)
+            manager.register(n, cfg)
+        except Exception as e:
+            log.error("加载数据库实例 '%s' 失败: %s；已跳过该实例，后续实例不受影响", n, e)
 # endregion
 
 
 # region ======== 模块级管理器实例 ========
-
 #: 模块级默认管理器实例：按名称（别名）管理各数据库客户端实例，
 #: 同时承载备份服务注册表（按 db_type），经 dump/restore 方法备份/恢复。
 rdb_mgr: RdbManager = RdbManager(config_loader=_config_loader)
@@ -96,7 +131,6 @@ rdb_mgr: RdbManager = RdbManager(config_loader=_config_loader)
 rdb_mgr.register_backup_service(MysqlBackupService())
 rdb_mgr.register_backup_service(PostgresqlBackupService())
 rdb_mgr.register_backup_service(SqliteBackupService())
-
 # endregion
 
 

@@ -8,7 +8,7 @@
 
 - 统一的 API 接口，简化数据库操作
 - 自动管理连接生命周期（连接池模式：获取、使用、归还）
-- 支持多数据源（按别名注册多个客户端实例）
+- 支持多数据源（按实例名注册多个客户端实例）
 - 参数化查询防止 SQL 注入
 - 自动处理事务提交和回滚
 
@@ -18,7 +18,7 @@
 | --- | --- |
 | `RdbCfg` | 数据库连接配置（host、port、账号、db_type 等） |
 | `RdbClient` | 数据库客户端抽象基类；具体实现有 `MysqlClient`、`PostgresqlClient`、`SqliteRdbClient` |
-| `rdb` | 模块级 `RdbManager` 默认实例，按别名管理多个客户端 |
+| `rdb` | 模块级 `RdbManager` 默认实例，按实例名管理多个客户端 |
 
 ## 基本使用
 
@@ -70,13 +70,14 @@ cfg = loadutil.load_dataclass_from_json_file("db.config", RdbCfg)
     "username": "root",
     "password": "your_password",
     "database": "your_database",
-    "db_type": "mysql"
+    "db_type": "mysql",
+    "aliases": ["主库", "生产库"]
 }
 ```
 
 ## 数据库客户端管理
 
-客户端需先构造再注册到管理器，随后即可通过管理器按别名执行 SQL。
+客户端需先构造再注册到管理器，随后即可通过管理器按实例名执行 SQL。
 
 ### 注册客户端
 
@@ -127,34 +128,60 @@ rdb.register("my_db", client)
 ### 获取客户端
 
 ```python
-# 获取指定别名的客户端
+# 获取指定实例名的客户端
 client = rdb.get_client("my_db")
 
-# 省略别名时使用默认别名 "default"
+# 省略实例名时使用默认实例名 "default"
 client = rdb.get_client()
 ```
 
 ### 移除客户端
 
 ```python
-# 移除指定别名的客户端
+# 移除指定实例名的客户端
 rdb.unregister("my_db")
 
-# 移除默认别名的客户端
+# 移除默认实例名的客户端
 rdb.unregister()
 ```
 
 > `unregister()` 仅把客户端从管理器中注销，不会自动关闭其底层连接池；如需释放资源，请对取出的客户端调用 `client.close()`。
 
-### 查看已注册的别名
+### 查看已注册的实例名
 
 ```python
 names = rdb.get_registered_names()   # 例如 ['my_db']
 ```
 
+### 实例别名
+
+实例名之外，还可以给实例配置**别名**（`RdbCfg` 的 `aliases` 字段，字符串数组）。别名只用于按名字查找实例，不会传给数据库驱动。
+
+```python
+cfg = RdbCfg(host="localhost", port=3306, username="root",
+             password="your_password", database="test_db",
+             aliases=["开发库", "日常库"])
+rdb.register("my_db", MysqlClient(cfg))
+
+# 按实例名或别名获取客户端（query / execute / get_connection 同样都认）
+client = rdb.get_client("my_db")
+client = rdb.get_client("开发库")
+
+# 查看「实例名 -> 别名列表」映射
+alias_map = rdb.get_alias_map()   # 例如 {'my_db': ['开发库', '日常库']}
+```
+
+冲突规则：
+
+- **实例名优先**：别名与任何已注册实例名相同时，跳过该别名并打 warning；
+- 同一别名已被其他实例占用时，后注册的实例跳过该别名并打 warning（先注册的占着）；
+- `register` / `unregister` 只认实例名（第一个参数），不做别名解析；`unregister` 会同时清掉该实例的别名。
+
+命令行管理别名见 [cli.md](../cli.md) 的 `rdb alias` 子命令（写入 `.baibao/rdb.config`）。
+
 ## 执行 SQL 操作
 
-注册客户端后，可直接通过 `rdb` 执行 SQL；通过 `name` 指定别名，省略时作用于默认别名 `"default"`。
+注册客户端后，可直接通过 `rdb` 执行 SQL；通过 `name` 指定实例名，省略时作用于默认实例名 `"default"`。
 
 ### 执行写操作（INSERT/UPDATE/DELETE）
 
@@ -218,7 +245,7 @@ orders = rdb.query(
 
 ## 多数据源管理
 
-支持同时管理多个数据库连接，按别名区分：
+支持同时管理多个数据库连接，按实例名区分：
 
 ```python
 from baibao.db import rdb, RdbCfg
@@ -341,7 +368,7 @@ try:
     # 尝试执行数据库操作
     result = rdb.query("SELECT * FROM non_existent_table")
 except ValueError as e:
-    # 别名尚未注册时抛出 ValueError
+    # 实例名（或别名）尚未注册时抛出 ValueError
     print(f"配置错误: {e}")
 except Exception as e:
     print(f"数据库操作失败: {e}")
