@@ -34,7 +34,7 @@ from playwright.sync_api import (
     ViewportSize,
 )
 
-from baibao.autotest.core.login_state import (
+from baibao.autotest.login_state import (
     LoginCfg,
     is_auth_valid,
     save_storage_state,
@@ -51,7 +51,7 @@ LOGIN_CFG = LoginCfg(
     # login_button_selector='button.el-button--primary',
     # captcha_selectors=[...],              # 无验证码置为 []
     # success_url_not_contains="/login",
-    # viewport={"width": 1920, "height": 1080},
+    # viewport={"width": 1920, "height": 1080},  # 视口默认"自动"：有头铺满的浏览器跟随窗口（最大化），无头固定 1920×1080；要固定视口才写这行
 )
 
 # 登录态缓存目录（无需预先创建：save_storage_state 会自动 mkdir）
@@ -74,7 +74,7 @@ def admin_storage_state(browser: Browser, base_url: str) -> str:
     """
     管理员登录态。首次登录后缓存到 ``.auth/admin.json``，12 小时内免登录。
     """
-    from baibao.autotest.core.login_state import auth_state_path
+    from baibao.autotest.login_state import auth_state_path
 
     state_file = auth_state_path(AUTH_DIR, "admin")
     if is_auth_valid(state_file):
