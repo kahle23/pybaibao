@@ -1,4 +1,4 @@
-# BaiBao 使用指南
+# baibao 使用指南
 
 百宝（baibao）—— 方便好用的 Python 常用功能库，把日常开发反复用到的能力（AI、数据库、邮件、渲染、自动化测试、CLI 工具）封装成简洁 API，开箱即用。安装总入口见 [根 README](../README.md#开始使用)。
 
@@ -12,19 +12,23 @@
 
 | 文档 | 类型 | 一句话定位 |
 |------|------|-----------|
-| [cli.md](./cli.md) | 命令 | `python -m baibao` 全部命令行工具速查与详解 |
-| [ai/ai.md](./ai/ai.md) | 模块 | LLM 对话（OpenAI 兼容）与 OCR 文字识别 |
-| [ai/agent_memory.md](./ai/agent_memory.md) | 命令 | AI 记忆：记/回忆/更新/遗忘事实类项目知识（`am`） |
-| [ai/agent_prompt.md](./ai/agent_prompt.md) | 命令 | AI prompt 模板库：团队共享/可搜索/可参数化（`ap`） |
-| [ai/plan_task.md](./ai/plan_task.md) | 命令 | AI 计划任务：建任务/拆步骤/认领/断点续跑（`pt`） |
-| [ai/skill.md](./ai/skill.md) | 命令 | 技能配套：给 AI 技能补上确定性的执行能力，一个技能一个子包（`prototype_init`） |
-| [data/data.md](./data/data.md) | 模块 | 货币查询与元数据定义（Field/Style） |
-| [data/db.md](./data/db.md) | 模块 | MySQL/PostgreSQL/SQLite 连接池与查询 |
-| [net/web.md](./net/web.md) | 模块 | 网站「打开慢」检测：分阶段计时、吞吐测试、国内外对照与自动结论 |
-| [office/pdf.md](./office/pdf.md) | 模块 | PDF 提取、出图、识别与译文标注 |
-| [output/render.md](./output/render.md) | 模块 | HTML 报告片段（表格/图表/指标卡片）与 Jinja2 模板引擎 |
-| [output/message.md](./output/message.md) | 模块 | 邮件发送（文本/HTML/附件，自动判 SSL/STARTTLS） |
-| [test/autotest.md](./test/autotest.md) | 模块 | Playwright E2E 测试基础设施 |
+| [cli](./cli/README.md) | 命令 | `python -m baibao` 全部命令速查、通用约定与扩展指南；各命令的详解在所属模块篇 |
+| [ai](./ai/README.md) | 模块 | 统一 AI 能力：LLM 对话（[llm.md](./ai/llm.md)）、OCR 文字识别（[ocr.md](./ai/ocr.md)，含 `ocr`/`ocr_server` 命令） |
+| [ai_agent](./ai_agent/README.md) | 模块 | AI agent 配套：记忆（[memory.md](./ai_agent/memory.md)，`am`）、prompt 模板库（[prompt.md](./ai_agent/prompt.md)，`ap`）、技能配套（[skill.md](./ai_agent/skill.md)） |
+| [autotest](./autotest/README.md) | 模块 | Playwright E2E 测试基础设施（BasePage/真实输入/登录态缓存/DOM 摘要探针） |
+| [code](./code/README.md) | 模块 | Java 源文件迁移：改 package + 同步 import（`move_java` 命令） |
+| [data](./data/README.md) | 模块 | 货币查询与元数据定义（Field/Style） |
+| [db](./db/README.md) | 模块 | MySQL/PostgreSQL/SQLite 统一客户端（含 `rdb` 命令）；备份单独见 [dump.md](./db/dump.md) |
+| [message](./message/README.md) | 模块 | 邮件发送（文本/HTML/附件，自动判 SSL/STARTTLS） |
+| [net](./net/README.md) | 模块 | 网站「打开慢」检测（`web_check` 命令）：分阶段计时、吞吐测试、国内外对照与自动结论 |
+| [office](./office/README.md) | 模块 | 办公文档：PDF 提取、出图、识别与译文标注（[pdf.md](./office/pdf.md)）；Excel 通用样式模型（[excel.md](./office/excel.md)） |
+| [oss](./oss/README.md) | 模块 | 对象存储统一管理（本地目录/阿里云 OSS，`oss` 命令） |
+| [render](./render/README.md) | 模块 | HTML 报告片段（表格/图表/指标卡片）、Jinja2 模板引擎；HTML 转 xlsx 见 [convert.md](./render/convert.md) |
+| [system](./system/README.md) | 模块 | 环境变量永久写入（Windows/Unix），含 `python_path_setup` 命令 |
+| [task](./task/README.md) | 模块 | AI 计划任务：建任务/拆步骤/认领/断点续跑（`pt` 命令） |
+| [text](./text/README.md) | 模块 | 源文件乱码检测与修复（UTF-8 当 GBK 解读型，`mojibake` 命令） |
+| [work](./work/README.md) | 模块 | 工作事项管理：事项 + 阶段链 + 留痕（`wi` 命令） |
+| [开发指南](./dev.md) | 指南 | 本地安装、开发依赖、代码质量检查、打包上传、文档怎么摆 |
 
 ## 可选能力与依赖
 
@@ -32,38 +36,21 @@ baibao 核心依赖很轻（仅 `pykunlun`），重依赖按需安装：
 
 | 能力 | 安装方式 | 文档 |
 |------|---------|------|
-| OCR — EasyOCR（默认引擎） | `pip install easyocr opencv-python numpy` | [ai.md](./ai/ai.md) |
-| OCR — PaddleOCR（中文精度更高） | `pip install paddlepaddle paddleocr opencv-python numpy` | [ai.md](./ai/ai.md) |
-| OCR HTTP 常驻服务 | `pip install bottle`（首次启动自动安装） | [cli.md](./cli.md#ocr_server--ocr-http-服务) |
+| OCR — RapidOCR（默认引擎） | 首次使用时自动安装（`rapidocr` + `onnxruntime`） | [ai/ocr.md](./ai/ocr.md) |
+| OCR — EasyOCR（多语言） | `pip install easyocr opencv-python numpy` | [ai/ocr.md](./ai/ocr.md) |
+| OCR — PaddleOCR（中文精度更高） | `pip install paddlepaddle paddleocr opencv-python numpy` | [ai/ocr.md](./ai/ocr.md) |
+| OCR HTTP 常驻服务 | `pip install bottle`（首次启动自动安装） | [ai/ocr.md](./ai/ocr.md) |
 | PDF（PyMuPDF、numpy） | 首次使用时自动安装 | [office/pdf.md](./office/pdf.md) |
-| 网站 `web_check` 的 HTTPS 证书校验（certifi） | 首次检测 HTTPS 站点时自动安装 | [net/web.md](./net/web.md) |
-| 自动化测试 | `pip install "baibao[autotest]"` | [autotest.md](./test/autotest.md) |
+| 对象存储 — 阿里云 OSS | 首次使用时自动安装（`oss2`） | [oss/README.md](./oss/README.md) |
+| 自动化测试 | `pip install "baibao[autotest]"` | [autotest/README.md](./autotest/README.md) |
 | 全部可选依赖 | `pip install "baibao[all]"` | — |
 | 开发依赖（ruff/mypy/pytest） | `pip install "baibao[dev]"` | — |
 
 > 国内镜像加速：上述命令末尾加 `-i https://pypi.tuna.tsinghua.edu.cn/simple/`。`pip_install` / `pip_upgrade` 命令已内置清华/阿里云/官方源自动 fallback。
 
-## CLI 命令一览
+## 通用约定
 
-完整命令清单与逐命令详解见 [cli.md](./cli.md)，此处仅作速查：
-
-| 命令（缩写） | 功能 |
-|------|------|
-| `help` | 显示帮助信息 |
-| `pip_install` | 安装 Python 包（自动切换镜像） |
-| `pip_upgrade` | 升级 Python 包 |
-| `py_clean` | 清理 build/dist/egg-info/__pycache__ |
-| `python_path_setup` | 把 Python 安装目录与 Scripts 加到 PATH |
-| `kbase_init` | 生成知识库目录骨架 / 新增项目目录 |
-| `prototype_init` | 按技能里的模板生成 HTML 原型壳（CSS / JS 内联 + 壳结构），对应技能 ui-prototype-doc-workflow |
-| `rdb`（`r`） | 数据库查询/执行/列出库 |
-| `rdb_dump` | 数据库备份转储 |
-| `ocr` | 识别图片文字（easy/paddle 引擎） |
-| `ocr_server`（`ocs`） | 启动常驻内存 OCR HTTP 服务 |
-| `agent_image` | 从 AI agent 会话库取最新粘贴图并解码为本地文件 |
-| `agent_memory`（`am`） | AI 记忆操作（记/回忆/更新/遗忘） |
-| `agent_prompt`（`ap`） | AI prompt 模板库 |
-| `plan_task`（`pt`） | AI 计划任务（建任务/拆步骤/认领/续跑） |
-| `mojibake` | 检测/修复源文件乱码（UTF-8 当 GBK 解读型） |
-| `move_java` | 迁移 Java 源文件到新包（改 package + 同步 import） |
-| `web_check` | 网站「打开慢」检测（分阶段计时 + 吞吐 + 国内外对照） |
+- **导入按子包路径来**：哪个符号从哪导入，以各篇"快速上手"的示例为准，示例可直接复制。
+- **命令详解跟着模块走**：`python -m baibao` 的命令属于哪个模块，用法就写进该模块的文档；全命令速查在 [cli/README.md](./cli/README.md)。
+- **目录结构对齐包结构**：`docs/<包名>/` 对应 `src/baibao/<包名>`，新增模块时文档放哪、要动哪几处，见[开发指南的"文档怎么摆"](./dev.md#文档怎么摆)。
+- **抽象在 pykunlun，重实现在这里**：`RdbClient`、`OcrEngine`、`OssManager` 等抽象基类都在 pykunlun（见其仓库文档），baibao 提供带第三方依赖的具体实现（MySQL/PostgreSQL 客户端、EasyOCR/PaddleOCR、阿里云 OSS 等）。

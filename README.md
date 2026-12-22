@@ -30,17 +30,20 @@ pip install baibao -i https://pypi.tuna.tsinghua.edu.cn/simple/
 
 ### OCR 引擎（可选）
 
-`baibao.ai.ocr` 默认用 EasyOCR，也可切 PaddleOCR。PaddleOCR 封装会**按已装版本自动选择** `PaddleOcrV2`（2.x API）或 `PaddleOcrV3`（3.x API），无需钉版本。两者依赖较重，按需装其一：
+`baibao.ai.ocr` 默认用 RapidOCR（轻量本地引擎，模型约 30MB 随包自带，中英文），也可切 EasyOCR（多语言）或 PaddleOCR（中文精度更高）。PaddleOCR 封装会**按已装版本自动选择** `PaddleOcrV2`（2.x API）或 `PaddleOcrV3`（3.x API），无需钉版本。后两者依赖较重，按需装其一：
 
 ```bash
-# EasyOCR（默认，多语言）—— baibao 命令默认引擎
+# RapidOCR（默认）—— 首次使用自动安装，无需手动操作
+python -m pip install rapidocr onnxruntime opencv-python numpy -i https://pypi.tuna.tsinghua.edu.cn/simple/
+
+# EasyOCR（多语言）—— 首次使用自动安装，另需下载约 1GB 模型
 python -m pip install easyocr opencv-python numpy -i https://pypi.tuna.tsinghua.edu.cn/simple/
 
 # PaddleOCR（中文精度更高）—— 2.x / 3.x 均可，baibao 自动适配
 python -m pip install paddlepaddle paddleocr opencv-python numpy -i https://pypi.tuna.tsinghua.edu.cn/simple/
 ```
 
-> PaddleOCR 在新版 Python（3.13）/ Windows 上有几个坑（torch 的 `c10.dll`、paddlepaddle 的 mkldnn PIR bug、3.0.0 与 PP-OCRv6 不兼容等），其中 mkldnn 的坑 baibao 已内置绕过。详见 [AI 模块文档 — PaddleOCR 版本与已知坑](./docs/ai/ai.md)。
+> PaddleOCR 在新版 Python（3.13）/ Windows 上有几个坑（torch 的 `c10.dll`、paddlepaddle 的 mkldnn PIR bug、3.0.0 与 PP-OCRv6 不兼容等），其中 mkldnn 的坑 baibao 已内置绕过。详见 [OCR 文档 — PaddleOCR 版本与已知坑](./docs/ai/ocr.md)。
 
 <br />
 
@@ -50,87 +53,28 @@ python -m pip install paddlepaddle paddleocr opencv-python numpy -i https://pypi
 
 | 分类 | 模块 | 功能 | 文档 |
 |------|------|------|------|
-| **AI** | `baibao.ai` | LLM 对话（OpenAI 兼容）、OCR 文字识别（EasyOCR/PaddleOCR） | [文档](https://github.com/kahle23/pybaibao/blob/master/docs/ai/ai.md) |
-| **AI Agent** | `baibao.ai_agent` | AI 记忆（`am`）、计划任务（`pt`）、prompt 模板库（`ap`）、技能配套（`prototype_init`） | [记忆](https://github.com/kahle23/pybaibao/blob/master/docs/ai/agent_memory.md) · [计划任务](https://github.com/kahle23/pybaibao/blob/master/docs/ai/plan_task.md) · [prompt 模板](https://github.com/kahle23/pybaibao/blob/master/docs/ai/agent_prompt.md) · [技能配套](https://github.com/kahle23/pybaibao/blob/master/docs/ai/skill.md) |
+| **AI** | `baibao.ai` | LLM 对话（OpenAI 兼容）、OCR 文字识别 | [文档](https://github.com/kahle23/pybaibao/blob/master/docs/ai/README.md) |
+| **AI Agent** | `baibao.ai_agent` | AI 记忆（`am`）、prompt 模板库（`ap`）、技能配套 | [文档](https://github.com/kahle23/pybaibao/blob/master/docs/ai_agent/README.md) |
+| **计划任务** | `baibao.task` | AI 计划任务：建任务/拆步骤/认领/断点续跑（`pt`） | [文档](https://github.com/kahle23/pybaibao/blob/master/docs/task/README.md) |
+| **工作事项** | `baibao.work` | 事项管理：事项 + 阶段链 + 留痕（`wi`） | [文档](https://github.com/kahle23/pybaibao/blob/master/docs/work/README.md) |
 | **PDF** | `baibao.office.pdf` | PDF 提取、出图、识别与译文标注 | [文档](https://github.com/kahle23/pybaibao/blob/master/docs/office/pdf.md) |
-| **数据** | `baibao.data` | 货币查询、元数据定义（Field/Style） | [文档](https://github.com/kahle23/pybaibao/blob/master/docs/data/data.md) |
-| **渲染** | `baibao.render` | HTML 报告片段（表格/图表/指标卡片）、模板引擎（Jinja2） | [文档](https://github.com/kahle23/pybaibao/blob/master/docs/output/render.md) |
-| **数据库** | `baibao.db` | MySQL/PostgreSQL 连接池与查询 | [文档](https://github.com/kahle23/pybaibao/blob/master/docs/data/db.md) |
-| **消息** | `baibao.message` | 邮件发送（文本/HTML/附件） | [文档](https://github.com/kahle23/pybaibao/blob/master/docs/output/message.md) |
-| **命令行** | `baibao.cli` | CLI 命令行工具（包管理、项目清理、数据库、OCR 等） | [文档](https://github.com/kahle23/pybaibao/blob/master/docs/cli.md) |
-| **自动化测试** | `baibao.autotest` | Playwright E2E 测试基础设施（BasePage/真实输入/登录态缓存/DOM 探针） | [文档](https://github.com/kahle23/pybaibao/blob/master/docs/test/autotest.md) |
-| **网站检测** | `baibao.net.web` | 网站「打开慢」检测：分阶段计时 HTTP 客户端、ping/归属地/HTTP2 探测、吞吐与国内外对照 | [文档](https://github.com/kahle23/pybaibao/blob/master/docs/net/web.md) |
+| **数据** | `baibao.data` | 货币查询、元数据定义（Field/Style） | [文档](https://github.com/kahle23/pybaibao/blob/master/docs/data/README.md) |
+| **数据库** | `baibao.db` | MySQL/PostgreSQL/SQLite 统一客户端、备份 | [文档](https://github.com/kahle23/pybaibao/blob/master/docs/db/README.md) |
+| **对象存储** | `baibao.oss` | 本地目录/阿里云 OSS 统一管理（`oss`） | [文档](https://github.com/kahle23/pybaibao/blob/master/docs/oss/README.md) |
+| **渲染** | `baibao.render` | HTML 报告片段、模板引擎（Jinja2）、HTML 转 xlsx | [文档](https://github.com/kahle23/pybaibao/blob/master/docs/render/README.md) |
+| **消息** | `baibao.message` | 邮件发送（文本/HTML/附件） | [文档](https://github.com/kahle23/pybaibao/blob/master/docs/message/README.md) |
+| **自动化测试** | `baibao.autotest` | Playwright E2E 测试基础设施（BasePage/真实输入/登录态缓存/DOM 探针） | [文档](https://github.com/kahle23/pybaibao/blob/master/docs/autotest/README.md) |
+| **网站检测** | `baibao.net.web` | 网站「打开慢」检测：分阶段计时、吞吐与国内外对照 | [文档](https://github.com/kahle23/pybaibao/blob/master/docs/net/README.md) |
+| **文字处理** | `baibao.text` | 源文件乱码检测与修复（`mojibake`） | [文档](https://github.com/kahle23/pybaibao/blob/master/docs/text/README.md) |
+| **源码工具** | `baibao.code` | Java 源文件迁移：改 package + 同步 import（`move_java`） | [文档](https://github.com/kahle23/pybaibao/blob/master/docs/code/README.md) |
+| **系统环境** | `baibao.system` | 环境变量永久写入（`python_path_setup`） | [文档](https://github.com/kahle23/pybaibao/blob/master/docs/system/README.md) |
+| **命令行** | `baibao.cli` | 全部命令速查、通用约定与扩展指南 | [文档](https://github.com/kahle23/pybaibao/blob/master/docs/cli/README.md) |
 
 <br />
 
 ## 开发指南
 
-### 本地安装
-
-```bash
-# 开发模式（修改源码立刻生效，无需重新安装）
-python -m pip install -e . -i https://pypi.tuna.tsinghua.edu.cn/simple/
-
-# 基础安装
-python -m pip install . -i https://pypi.tuna.tsinghua.edu.cn/simple/
-```
-
-<br />
-
-### 开发依赖
-
-```bash
-# 安装开发依赖（代码检查、测试等）
-python -m pip install ".[dev]"
-
-# 安装全部依赖
-python -m pip install ".[all]"
-
-
-
-python -m pip install --upgrade baibao -i https://pypi.tuna.tsinghua.edu.cn/simple/
-```
-
-<br />
-
-### 代码质量
-
-```bash
-# 代码风格检查
-python -m ruff check src/ tests/
-
-# 类型检查
-python -m mypy src/ tests/
-
-# 类型检查（Pyright strict，配置在 pyrightconfig.json；
-# 全局安装：npm install -g pyright，国内镜像加 --registry=https://registry.npmmirror.com）
-pyright src/ tests/
-
-# 运行测试
-python -m pytest tests/
-```
-
-<br />
-
-### 打包上传
-
-```bash
-# 清理 __pycache__ 缓存
-python -m baibao py_clean .
-
-# 构建源码包和 wheel 包
-python -m build
-
-# 构建结果
-ls dist/
-
-# 检查元数据
-python -m twine check dist/*
-
-# 上传到正式 PyPI
-python -m twine upload dist/*
-
-```
+本地安装、开发依赖、代码质量检查、打包上传、文档怎么摆，见 [docs/dev.md](./docs/dev.md)。
 
 <br />
 

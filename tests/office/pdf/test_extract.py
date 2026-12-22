@@ -234,6 +234,7 @@ def test_text_items_writing_direction_follows_page_rotation(text_pdf: Path) -> N
     doc[0].set_rotation(90)
     assert text_items(doc[0])[0]["dir"] == [0.0, 1.0]                               # 朝右的方向转成了朝下
     doc.close()
+# endregion
 
 
 # region ======== 旋转页 ========

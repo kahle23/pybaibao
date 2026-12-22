@@ -48,7 +48,7 @@ python -m baibao pt <子命令> [选项]        # 缩写
 | 续跑上下文包 | `claim` 返回的 dict，含当前 step + run_id + 前序步骤摘要，新会话接手所需的全部信息 |
 | 重试预算 | `step.retry_count / max_retries`；默认 1（首次 + 重试 1 次），创建步骤时可覆盖 |
 
-断点续跑 = 取"第一个非 succeeded 的步骤"继续派发。主会话只做 claim/派发/收口，不吃执行产物原文；每个步骤派全新子代理执行，主会话保持轻上下文。
+断点续跑 = 取"第一个非 succeeded 的步骤"继续派发。调度会话只做 claim/派发/收口，不吃执行产物原文；每个步骤派一个全新会话执行，调度会话保持轻上下文。
 
 任务状态流转：pending → running → completed/failed/cancelled（含 paused 中间态）。
 步骤状态流转：pending → running → succeeded/failed/skipped（失败但预算未耗尽回 pending）。
@@ -204,7 +204,7 @@ python -m baibao pt claim 1 --session-id session-002 --agent-name zcode-recovery
 }
 ```
 
-任务无 pending 步骤（或任务非 pending/running）返回 `None`——只说明无事可做，用 `status` 查终态即可。AI 拿到续跑上下文包即可直接派子代理，不需要再拼查询。
+任务无 pending 步骤（或任务非 pending/running）返回 `None`——只说明无事可做，用 `status` 查终态即可。AI 拿到续跑上下文包即可直接派执行会话，不需要再拼查询。
 
 ### finish — 成功收口
 
@@ -248,7 +248,7 @@ python -m baibao pt fail 9001 --error-file error.log
 python -m baibao pt heartbeat 1
 ```
 
-约定 claim / finish / fail / 任何写操作都顺带刷心跳——活动即心跳，避免编排层忘刷。执行长指令期间可穿插手动刷。
+约定 claim / finish / fail / 任何写操作都顺带刷心跳——活动即心跳，避免调度侧忘刷。执行长指令期间可穿插手动刷。
 
 ### status — 任务总览
 

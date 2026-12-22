@@ -1,7 +1,7 @@
 """
 OCR 命令 - 识别图片中的文字。
 
-提供 baibao.ai.ocr 的命令行入口，支持在 EasyOCR 与 PaddleOCR 之间切换，
+提供 baibao.ai.ocr 的命令行入口，可在 rapid / easy / paddle / server 等引擎间切换，
 默认输出纯文本，便于脚本与无视觉能力的模型直接消费识别结果。
 
 使用方式：
@@ -12,22 +12,33 @@ OCR 命令 - 识别图片中的文字。
     python -m baibao ocr <图片路径> --details                         输出含坐标/置信度的 JSON
     python -m baibao ocr <图片路径> --delim __OCR__                   用分隔符包裹结果，便于精准截取
     python -m baibao ocr <图片路径> --draw out.png                    将识别框绘制到图片另存
+    python -m baibao ocr <图片路径> --lang korean --output-charset utf-8   结果含韩文等文字时指定输出编码
+    python -m baibao ocr <图片路径> --engine server --server-timeout 120   等服务端结果最多等 120 秒
 """
 
 import argparse
 import json
 import os
+import sys
 from typing import Any
 
 from pykunlun.cli import CliContext, Command
 from pykunlun.util import logutil
 
-from baibao.ai.ocr import OcrCfg, OcrEngine, OcrResult, build_ocr_engine
+from baibao.ai.ocr import (
+    DEFAULT_ENGINE,
+    ENGINE_TYPES,
+    OcrCfg,
+    ServerOcr,
+    build_ocr_engine,
+    result_to_dict,
+)
+from baibao.cli.argtypes import positive_seconds
 
 log = logutil.getLogger(__name__)
 
-# 支持的引擎类型。引擎构造与参数映射统一收敛在 build_ocr_engine，
-# 本命令只负责解析参数、组装 OcrCfg、调用工厂。
+# 引擎清单与默认引擎取自 baibao.ai.ocr（新增引擎只改那边一处）；引擎构造与参数映射
+# 统一在 build_ocr_engine，本命令只负责解析参数、组装 OcrCfg、调用工厂。
 # - rapid   : RapidOCR（命令默认）：rapidocr + onnxruntime，约 30MB 内置 PP-OCRv6
 #             small 模型，恒 CPU、中英文，免 PaddlePaddle/torch、运行时零联网
 # - easy    : EasyOCR（多语言，torch 系，首次需下载约 1GB 模型）
@@ -35,8 +46,6 @@ log = logutil.getLogger(__name__)
 # - paddle2 : 显式 PaddleOcrV2（paddleocr 2.x API）
 # - paddle3 : 显式 PaddleOcrV3（paddleocr 3.x API）
 # - server  : 不加载本地模型，转发给运行中的 baibao ocr_server（客户端零重依赖）
-_ENGINE_TYPES = ('rapid', 'easy', 'paddle', 'paddle2', 'paddle3', 'server')
-DEFAULT_ENGINE = "rapid"
 
 
 class OcrCommand(Command):
@@ -60,8 +69,8 @@ class OcrCommand(Command):
 
     @property
     def usage(self) -> str:
-        engines = ", ".join(_ENGINE_TYPES)
-        choices = ",".join(_ENGINE_TYPES)
+        engines = ", ".join(ENGINE_TYPES)
+        choices = ",".join(ENGINE_TYPES)
         return (
             f"python -m baibao ocr <图片路径> [选项]  （引擎: {engines}，默认: {DEFAULT_ENGINE}）\n"
             "\n"
@@ -69,15 +78,18 @@ class OcrCommand(Command):
             f"  -e, --engine {{{choices}}}  OCR 引擎（默认: {DEFAULT_ENGINE}）\n"
             "      --lang CODE            识别语言（默认 ch 中英；如 en、japan、ko、ch_tra）\n"
             "      --gpu                  启用 GPU（需已装 GPU 版依赖）\n"
-            "      --cpu-threads N        CPU 推理线程数（仅 paddle 引擎生效）\n"
-            "      --server-url URL       server 引擎的 ocr_server 地址"
-            "（默认 http://127.0.0.1:8000；或环境变量 BAIBAO_OCR_SERVER_URL）\n"
+            "      --cpu-threads N        CPU 推理线程数（装的是 paddleocr 3.x 时生效）\n"
+            f"      --server-url URL       server 引擎的 ocr_server 地址（默认 {ServerOcr.DEFAULT_URL}；"
+            "或环境变量 BAIBAO_OCR_SERVER_URL）\n"
             "      --server-engine NAME   server 引擎要求服务端使用的引擎"
             "（如 paddle3；不填用服务端默认）\n"
+            f"      --server-timeout SEC  server 引擎等待结果的时限，单位秒"
+            f"（默认: {ServerOcr.DEFAULT_TIMEOUT:g}；图片大或服务端忙时调大）\n"
             "  -d, --details               输出含坐标与置信度的 JSON 详情\n"
             "      --delim STR            结果分隔符：设则用其在 stdout 结果前后各占一行包裹，\n"
             "                              便于在夹杂日志时精准截取（由调用方保证唯一）\n"
             "      --draw PATH            将识别框绘制到图片并保存到 PATH\n"
+            "      --output-charset ENC   输出编码；结果里有韩文等当前编码写不出的文字时用 utf-8\n"
             "  -h, --help                  显示帮助信息\n"
             "\n"
             "示例:\n"
@@ -87,6 +99,7 @@ class OcrCommand(Command):
             "  python -m baibao ocr shot.png --engine paddle --delim __OCR__ 2>$null\n"
             "  python -m baibao ocr shot.png --details --draw out.png\n"
             "  python -m baibao ocr shot.png --engine server --server-engine paddle3\n"
+            "  python -m baibao ocr shot.png --engine server --server-timeout 120\n"
         )
 
     # region ======== 参数解析 ========
@@ -100,7 +113,7 @@ class OcrCommand(Command):
         parser.add_argument("image", help="图片文件路径")
         parser.add_argument(
             "-e", "--engine",
-            choices=list(_ENGINE_TYPES),
+            choices=list(ENGINE_TYPES),
             default=DEFAULT_ENGINE,
             help=f"OCR 引擎（默认: {DEFAULT_ENGINE}）",
         )
@@ -118,18 +131,26 @@ class OcrCommand(Command):
             "--cpu-threads",
             type=int,
             default=None,
-            help="CPU 推理线程数（仅 paddle 引擎生效，加快 CPU 推理）",
+            help="CPU 推理线程数（装的是 paddleocr 3.x 时生效，加快 CPU 推理）",
         )
         parser.add_argument(
             "--server-url",
             default=None,
             help="server 引擎的 ocr_server 地址"
-            "（默认 http://127.0.0.1:8000；或环境变量 BAIBAO_OCR_SERVER_URL）",
+            f"（默认 {ServerOcr.DEFAULT_URL}；或环境变量 BAIBAO_OCR_SERVER_URL）",
         )
         parser.add_argument(
             "--server-engine",
             default=None,
             help="server 引擎要求服务端使用的引擎（如 paddle3；不填用服务端默认）",
+        )
+        parser.add_argument(
+            "--server-timeout",
+            type=positive_seconds,
+            default=ServerOcr.DEFAULT_TIMEOUT,
+            metavar="SEC",
+            help="server 引擎等待 ocr_server 返回结果的时限，单位秒"
+                 f"（默认: {ServerOcr.DEFAULT_TIMEOUT:g}；图片大或服务端忙时调大）",
         )
         parser.add_argument(
             "-d", "--details",
@@ -142,36 +163,6 @@ class OcrCommand(Command):
             help="将识别框绘制到图片并保存到 PATH",
         )
         return parser.parse_args(args)
-    # endregion
-
-    # region ======== 输出 / 引擎构造 ========
-    def _build_engine(
-        self,
-        engine_type: str,
-        options: OcrCfg,
-        *,
-        server_url: str | None = None,
-        server_engine: str | None = None,
-    ) -> OcrEngine:
-        """
-        按引擎类型 + 统一选项构造 OcrEngine。
-
-        引擎间的参数差异（语言码、gpu/device、cpu_threads、角度分类）由
-        :func:`build_ocr_engine` 统一映射，本命令不感知各引擎的构造细节。
-        ``server`` 引擎的专属连接参数（地址 / 服务端引擎）单独透传。
-        """
-        return build_ocr_engine(
-            engine_type, options, server_url=server_url, server_engine=server_engine
-        )
-
-    @staticmethod
-    def _result_to_dict(r: OcrResult) -> dict[str, Any]:
-        """将 OcrResult 转为可 JSON 序列化的字典。"""
-        return {
-            "text": r.text,
-            "confidence": round(r.confidence, 4),
-            "bbox": r.bbox,
-        }
     # endregion
 
     # region ======== 执行入口 ========
@@ -206,11 +197,12 @@ class OcrCommand(Command):
             cpu_threads=ns.cpu_threads,
         )
         try:
-            engine = self._build_engine(
+            engine = build_ocr_engine(
                 ns.engine,
                 options,
                 server_url=ns.server_url,
                 server_engine=ns.server_engine,
+                server_timeout=ns.server_timeout,
             )
         except Exception as e:
             log.error(f"初始化 OCR 引擎失败: {e}")
@@ -218,28 +210,37 @@ class OcrCommand(Command):
             return False
 
         try:
+            # 只识别一次：结果既拿去输出，也拿去画框（--draw）
+            results = engine.recognize_with_details(ns.image)
             if ns.details:
-                results = engine.recognize_with_details(ns.image)
                 # 紧凑输出：每个识别项独占一行（text + 置信度 + 四点框），
                 # 相比 indent=2 大幅减少行数与 token，便于 AI 逐行消费；
                 # 人类如需美化可自行 json.dumps(indent=2) 重排。
                 items = [
-                    json.dumps(self._result_to_dict(r), ensure_ascii=False, separators=(',', ':'))
+                    json.dumps(result_to_dict(r), ensure_ascii=False, separators=(',', ':'))
                     for r in results
                 ]
                 payload = "[\n  " + ",\n  ".join(items) + "\n]" if items else "[]"
                 _emit(payload)
             else:
-                text = engine.recognize(ns.image)
                 # 无识别内容时给明确标记，避免空输出被误判为命令失败
+                text = "\n".join(r.text for r in results)
                 _emit(text if text.strip() else "(OCR 未识别到任何文字)")
 
             if ns.draw:
                 parent = os.path.dirname(os.path.abspath(ns.draw))
                 os.makedirs(parent, exist_ok=True)
-                engine.recognize_and_draw(ns.image, output_path=ns.draw)
+                engine.draw_results(ns.image, results, output_path=ns.draw)
                 log.info(f"已保存标注图: {ns.draw}")
 
+        except UnicodeEncodeError:
+            # 识别其实成功了，是 stdout 的编码写不出结果里的文字（如 gbk 遇到韩文）
+            log.error(
+                f"当前输出编码写不出识别结果（stdout 编码: {sys.stdout.encoding}）；"
+                "请加 --output-charset utf-8 重试"
+            )
+            _emit("(OCR 失败：输出编码写不出识别结果；请加 --output-charset utf-8 重试)")
+            return False
         except Exception as e:
             # 详细错误走 stderr（log.error）；同时在 stdout 留一个明确失败标记，
             # 这样调用方即使丢弃了 stderr（如 PowerShell 的 2>$null）也能立刻分辨

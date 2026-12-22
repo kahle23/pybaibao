@@ -110,7 +110,7 @@ python -m baibao am remember --scope myproj --category convention \
 
 # 路径类按本机隔离判重
 python -m baibao am remember --scope myproj --category file-path \
-  --title "本地配置文件" --content "C:/Users/me/.baibao/..." --dedup machine
+  --title "本地配置文件" --content "C:/Users/<你的用户名>/.baibao/..." --dedup machine
 ```
 
 | 选项 | 类型 | 必填 | 默认值 | 说明 |

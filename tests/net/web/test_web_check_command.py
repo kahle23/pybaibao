@@ -13,13 +13,12 @@ from pykunlun.cli import CliContext
 
 import baibao.net.web.check as wc
 from baibao.cli import command_manager
+from baibao.cli.argtypes import positive_float, positive_int
 from baibao.cli.web_check_command import (
     DEFAULT_OUT_DIR,
     WebCheckCommand,
     _parse_streams,
     _pick_user_agent,
-    _positive_float,
-    _positive_int,
 )
 from baibao.net.web.http_timing import BROWSER_USER_AGENT, USER_AGENT
 from baibao.net.web.probes import PingStats
@@ -77,13 +76,13 @@ def test_parse_streams_error_message_names_the_limit() -> None:
 def test_positive_types_reject(bad: str) -> None:
     """次数、超时必须是正数。"""
     with pytest.raises(argparse.ArgumentTypeError):
-        _positive_int(bad)
+        positive_int(bad)
     with pytest.raises(argparse.ArgumentTypeError):
-        _positive_float(bad)
+        positive_float(bad)
 
 
 def test_positive_types_accept() -> None:
-    assert _positive_int("5") == 5 and _positive_float("2.5") == 2.5
+    assert positive_int("5") == 5 and positive_float("2.5") == 2.5
 
 
 def test_bad_arg_is_unsuccessful(capsys: pytest.CaptureFixture[str]) -> None:

@@ -27,16 +27,26 @@ OCR HTTP 服务模块。
 """
 
 import base64
+import dataclasses
 import json
 import threading
 import time
+from collections.abc import Callable
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any, cast
 
-from pykunlun.ai.ocr import OcrCfg, OcrEngine, OcrResult
+from pykunlun.ai.ocr import OcrCfg, OcrEngine
 from pykunlun.util import logutil
 
-from . import build_ocr_engine
+from . import (
+    DEFAULT_ENGINE,
+    build_ocr_engine,
+    result_to_dict,
+)
+from . import (
+    ENGINE_TYPES as _ALL_ENGINE_TYPES,
+)
+from .server_ocr import DEFAULT_HOST, DEFAULT_PORT
 
 if TYPE_CHECKING:
     import bottle
@@ -46,12 +56,12 @@ log = logutil.getLogger(__name__)
 
 
 # region ======== 常量 ========
-# 支持的引擎类型（与 baibao.ai.ocr.build_ocr_engine 对齐）。
-ENGINE_TYPES: tuple[str, ...] = ('rapid', 'easy', 'paddle', 'paddle2', 'paddle3')
+# 本服务可预加载的引擎 = 全部引擎去掉 server（服务再转发给另一个服务没有意义）。
+# 与 /ocr 的 engine 参数、CLI --engines 的合法取值一致；新增引擎只改包里的 _ENGINE_CLASSES。
+ENGINE_TYPES: tuple[str, ...] = tuple(t for t in _ALL_ENGINE_TYPES if t != 'server')
 
-DEFAULT_HOST = '127.0.0.1'
-DEFAULT_PORT = 8000
-DEFAULT_ENGINES = 'rapid'
+# 监听地址默认值 DEFAULT_HOST / DEFAULT_PORT 定义在 server_ocr.py（加载顺序在前），此处导入后照旧可用
+DEFAULT_ENGINES = DEFAULT_ENGINE
 DEFAULT_MAX_IMAGE_MB = 16
 # endregion
 
@@ -142,8 +152,9 @@ def preload_engines(
     子模型），放在服务启动阶段一次性完成，后续请求零加载成本。
 
     Args:
-        engine_types: 引擎类型列表，按顺序加载。每个引擎用同一份 ``options`` 构造
-            （引擎间的参数差异由 :func:`build_ocr_engine` 内部映射）。
+        engine_types: 引擎类型列表，按顺序加载。每个引擎用 ``options`` 的一份副本构造
+            （引擎间的参数差异由 :func:`build_ocr_engine` 内部映射）。基类构造时会改写
+            ``cfg.engine_type``，几个引擎共用同一个实例的话，第二个起就会校验失败。
         options: 引擎无关的统一选项（lang/gpu/cpu_threads/use_angle_cls）。
         default: 默认引擎类型；为 ``None`` 时取 ``engine_types[0]``。
 
@@ -160,7 +171,7 @@ def preload_engines(
             "正在加载 OCR 引擎: %s (lang=%s, gpu=%s, use_angle_cls=%s)",
             engine_type, options.lang, options.gpu, options.use_angle_cls,
         )
-        engine = build_ocr_engine(engine_type, options)
+        engine = build_ocr_engine(engine_type, dataclasses.replace(options))
         registry.register(engine_type, engine)
         log.info("✓ 引擎就绪: %s", engine_type)
 
@@ -195,6 +206,12 @@ def _check_size(raw: bytes, limit: int) -> None:
         raise ValueError(f"图片过大: {len(raw)} 字节，超过上限约 {mb:.1f} MB")
 
 
+def _decode_upload(raw: bytes, max_image_bytes: int) -> 'np.ndarray[Any, np.dtype[Any]]':
+    """校验上传的图片字节没超限，再解码成 OpenCV 图像数组。"""
+    _check_size(raw, max_image_bytes)
+    return _decode_image_bytes(raw)
+
+
 def _parse_bool(val: object, default: bool = False) -> bool:
     """宽松解析布尔值，兼容 bool/int/str（如 'true'、'1'、'yes'）。"""
     if val is None:
@@ -206,21 +223,68 @@ def _parse_bool(val: object, default: bool = False) -> bool:
     return str(val).strip().lower() in ('1', 'true', 'yes', 'on')
 
 
-def _result_to_dict(r: OcrResult) -> dict[str, Any]:
-    """
-    将 OcrResult 转为可 JSON 序列化的字典。
+def _engine_name(val: object) -> str | None:
+    """请求里的 engine 字段：缺省或空串表示用服务端默认引擎，其余一律转成字符串。"""
+    text = str(val or '').strip()
+    return text or None
+# endregion
 
-    bbox 的坐标可能来自底层引擎的 numpy 标量（如 np.int32 / np.float32），
-    直接交由 bottle 的 json.dumps 会抛 ``... is not JSON serializable``。
-    这里强制转成原生 Python int / float，作为 HTTP 出口的兜底清洗，
-    避免不同引擎（paddle 2.x/3.x、easyocr）的数据类型差异泄漏到序列化层。
+
+# region ======== /ocr 请求解析 ========
+class _HttpError(Exception):
+    """处理 /ocr 的途中可以直接变成 HTTP 响应的错误：带状态码和给客户端看的提示。"""
+
+    def __init__(self, status: int, message: str) -> None:
+        super().__init__(message)
+        self.status = status
+        self.message = message
+
+
+def _parse_ocr_request(
+    request: Any, max_image_bytes: int
+) -> "tuple[str | None, bool, str | np.ndarray[Any, np.dtype[Any]]]":
     """
-    bbox = [[int(p[0]), int(p[1])] for p in (r.bbox or [])]
-    return {
-        "text": r.text,
-        "confidence": round(float(r.confidence), 4),
-        "bbox": bbox,
-    }
+    从 /ocr 请求里取出 ``(engine, details, image)``。
+
+    ``engine`` 为 ``None`` 表示用服务端默认引擎；``image`` 是图片路径，或已解码的 BGR 数组
+    （base64 / multipart 上传的字节在这里解码，超限也在这里拒绝）。请求有问题时抛
+    :class:`_HttpError`。``request`` 是 bottle 的请求对象（无类型标注，按 ``Any`` 用）。
+    """
+    ctype = (request.content_type or '').lower()
+    try:
+        if ctype.startswith('application/json'):
+            # bottle 的 json/forms/files 成员是 DictProperty 描述符（无类型标注），
+            # 运行时分别是 dict / FormsDict，cast 到真实类型取值
+            payload = cast("dict[str, Any]", request.json) or {}
+            engine = _engine_name(payload.get('engine'))
+            details = _parse_bool(payload.get('details'))
+            image_path = payload.get('image_path')
+            b64 = payload.get('image_base64')
+            if image_path:
+                return engine, details, str(image_path)
+            if b64:
+                return engine, details, _decode_upload(base64.b64decode(b64), max_image_bytes)
+            raise _HttpError(400, "JSON 请求需提供 'image_base64' 或 'image_path'")
+
+        # multipart/form-data 或 application/x-www-form-urlencoded
+        # FormsDict 按 str→str 字典取值；FileUpload 仅用 .file 句柄，走 Any
+        forms = cast("dict[str, str]", request.forms)
+        engine = _engine_name(forms.get('engine'))
+        details = _parse_bool(forms.get('details'))
+        upload = cast("dict[str, Any]", request.files).get('image')
+        path = forms.get('image_path')
+        if upload is not None and upload.file is not None:
+            return engine, details, _decode_upload(upload.file.read(), max_image_bytes)
+        if path:
+            return engine, details, str(path)
+        raise _HttpError(400, "请通过 multipart 上传 'image' 文件，或提供 'image_path'")
+    except _HttpError:
+        raise
+    except ValueError as e:
+        raise _HttpError(400, str(e)) from e
+    except Exception as e:
+        log.exception("解析 /ocr 请求失败")
+        raise _HttpError(400, f"解析请求失败: {e}") from e
 # endregion
 
 
@@ -279,104 +343,12 @@ def build_app(registry: OcrEngineRegistry, max_image_bytes: int) -> 'bottle.Bott
         response.content_type = 'application/json; charset=utf-8'
         return {'success': False, 'error': message}
 
-    # bottle 无类型标注：route 装饰器内部的 load() 兜底让 pyright 把装饰器
-    # 返回类型推断成含 ModuleType 的联合（报"not callable"），并连带"装饰器吞掉
-    # 函数引用"的 UnusedFunction。三码同根因，路由注册处逐行豁免。
-    @app.get('/')  # pyright: ignore[reportCallIssue, reportUntypedFunctionDecorator]
-    def index() -> dict[str, Any]:  # pyright: ignore[reportUnusedFunction]
-        return {
-            'service': 'baibao-ocr',
-            'engines': registry.names(),
-            'default': registry.default_name,
-        }
-
-    @app.get('/engines')  # pyright: ignore[reportCallIssue, reportUntypedFunctionDecorator]
-    def engines() -> dict[str, Any]:  # pyright: ignore[reportUnusedFunction]
-        return {
-            'engines': registry.names(),
-            'default': registry.default_name,
-        }
-
-    @app.post('/ocr')  # pyright: ignore[reportCallIssue, reportUntypedFunctionDecorator]
-    def ocr() -> Any:  # pyright: ignore[reportUnusedFunction]
-        # ---- 1) 请求体总量预检（content-length 可得时）----
-        # 预检只是「明显超限就早拒绝」的优化，精确校验由 _check_size 按解码后
-        # 字节数完成。JSON(base64) 请求体比原图膨胀约 4/3，阈值取 2 倍以同时兼容
-        # 两种上传方式（multipart 体积 ≈ 原图，JSON base64 ≈ 1.33×原图）。
-        cl = request.content_length or 0
-        if cl and cl > max_image_bytes * 2:
-            mb = max_image_bytes / (1024 * 1024)
-            return _err(413, f"请求体过大（{cl} 字节），超过上限约 {mb:.1f} MB")
-
-        ctype = (request.content_type or '').lower()
-
-        # ---- 2) 解析 engine / details / image ----
-        details = False
-        image_input: str | np.ndarray[Any, np.dtype[Any]]
-
+    def _handle(action: Callable[[], dict[str, Any]]) -> dict[str, Any]:
+        """执行 /ocr 的处理，把可能抛出的错误统一转成带状态码的 JSON 响应。"""
         try:
-            if ctype.startswith('application/json'):
-                # bottle 的 json/forms/files 成员是 DictProperty 描述符（无类型标注），
-                # 运行时分别是 dict / FormsDict，cast 到真实类型取值
-                payload = cast("dict[str, Any]", request.json) or {}
-                engine = payload.get('engine') or None
-                details = _parse_bool(payload.get('details', False))
-
-                image_path = payload.get('image_path')
-                b64 = payload.get('image_base64')
-                if image_path:
-                    image_input = str(image_path)
-                elif b64:
-                    raw = base64.b64decode(b64)
-                    _check_size(raw, max_image_bytes)
-                    image_input = _decode_image_bytes(raw)
-                else:
-                    return _err(
-                        400, "JSON 请求需提供 'image_base64' 或 'image_path'"
-                    )
-            else:
-                # multipart/form-data 或 application/x-www-form-urlencoded
-                # FormsDict 按 str→str 字典取值；FileUpload 仅用 .file 句柄，走 Any
-                forms = cast("dict[str, str]", request.forms)
-                engine = forms.get('engine') or None
-                details = _parse_bool(forms.get('details', ''))
-
-                files = cast("dict[str, Any]", request.files)
-                upload = files.get('image')
-                path = forms.get('image_path')
-                if upload is not None and upload.file is not None:
-                    raw = upload.file.read()
-                    _check_size(raw, max_image_bytes)
-                    image_input = _decode_image_bytes(raw)
-                elif path:
-                    image_input = str(path)
-                else:
-                    return _err(
-                        400,
-                        "请通过 multipart 上传 'image' 文件，或提供 'image_path'",
-                    )
-        except ValueError as e:
-            return _err(400, str(e))
-        except Exception as e:
-            log.exception("解析 /ocr 请求失败")
-            return _err(400, f"解析请求失败: {e}")
-
-        # ---- 3) 解析引擎 ----
-        try:
-            engine_type, loaded = registry.resolve(engine)
-        except ValueError as e:
-            return _err(400, str(e))
-
-        # ---- 4) 执行识别（加引擎锁，串行化同引擎并发）----
-        try:
-            with loaded.lock:
-                if details:
-                    results = loaded.engine.recognize_with_details(image_input)
-                    detail_list = [_result_to_dict(r) for r in results]
-                    text = '\n'.join(r.text for r in results)
-                else:
-                    text = loaded.engine.recognize(image_input)
-                    detail_list = None
+            return action()
+        except _HttpError as e:
+            return _err(e.status, e.message)
         except FileNotFoundError as e:
             return _err(404, str(e))
         except ValueError as e:
@@ -385,38 +357,64 @@ def build_app(registry: OcrEngineRegistry, max_image_bytes: int) -> 'bottle.Bott
             log.exception("OCR 识别失败")
             return _err(500, f"OCR 识别失败: {e}")
 
-        resp: dict[str, Any] = {
-            'success': True,
-            'engine': engine_type,
-            'text': text,
+    # bottle 无类型标注，request / app 都按 Any 用，下面几处路由注册无需再逐行豁免
+    @app.get('/')
+    def index() -> dict[str, Any]:
+        return {
+            'service': 'baibao-ocr',
+            'engines': registry.names(),
+            'default': registry.default_name,
         }
-        if detail_list is not None:
-            resp['details'] = detail_list
-        return resp
+
+    @app.get('/engines')
+    def engines() -> dict[str, Any]:
+        return {
+            'engines': registry.names(),
+            'default': registry.default_name,
+        }
+
+    @app.post('/ocr')
+    def ocr() -> Any:
+        def recognize() -> dict[str, Any]:
+            # 请求体总量预检：只是「明显超限就早拒绝」的优化（content-length 可得时），
+            # 精确校验由 _parse_ocr_request 按解码后的字节数完成。
+            cl = request.content_length or 0
+            if cl > max_image_bytes * 2:
+                mb = max_image_bytes / (1024 * 1024)
+                raise _HttpError(413, f"请求体过大（{cl} 字节），超过上限约 {mb:.1f} MB")
+
+            engine, details, image_input = _parse_ocr_request(request, max_image_bytes)
+
+            # 解析引擎，再加引擎锁串行化同引擎并发
+            engine_type, loaded = registry.resolve(engine)
+            with loaded.lock:
+                if details:
+                    results = loaded.engine.recognize_with_details(image_input)
+                    return {
+                        'success': True,
+                        'engine': engine_type,
+                        'text': '\n'.join(r.text for r in results),
+                        'details': [result_to_dict(r) for r in results],
+                    }
+                return {
+                    'success': True,
+                    'engine': engine_type,
+                    'text': loaded.engine.recognize(image_input),
+                }
+
+        return _handle(recognize)
 
     # 统一 JSON 错误输出，便于客户端解析
-    @app.error(404)  # pyright: ignore[reportCallIssue, reportUntypedFunctionDecorator]
-    def _e404(error: Any) -> str:  # pyright: ignore[reportUnusedFunction]
-        response.content_type = 'application/json; charset=utf-8'
-        return json.dumps(
-            {'success': False, 'error': f"路由不存在: {request.path}"},
-            ensure_ascii=False,
-        )
+    def _json_error(get_message: Callable[[Any], str]) -> Callable[[Any], str]:
+        def handler(error: Any) -> str:
+            response.content_type = 'application/json; charset=utf-8'
+            return json.dumps({'success': False, 'error': get_message(error)}, ensure_ascii=False)
 
-    @app.error(405)  # pyright: ignore[reportCallIssue, reportUntypedFunctionDecorator]
-    def _e405(error: Any) -> str:  # pyright: ignore[reportUnusedFunction]
-        response.content_type = 'application/json; charset=utf-8'
-        return json.dumps(
-            {'success': False, 'error': '请求方法不允许'}, ensure_ascii=False
-        )
+        return handler
 
-    @app.error(500)  # pyright: ignore[reportCallIssue, reportUntypedFunctionDecorator]
-    def _e500(error: Any) -> str:  # pyright: ignore[reportUnusedFunction]
-        response.content_type = 'application/json; charset=utf-8'
-        msg = str(error.exception) if error.exception else '内部错误'
-        return json.dumps(
-            {'success': False, 'error': msg}, ensure_ascii=False
-        )
+    app.error(404)(_json_error(lambda _: f"路由不存在: {request.path}"))
+    app.error(405)(_json_error(lambda _: '请求方法不允许'))
+    app.error(500)(_json_error(lambda error: str(error.exception) if error.exception else '内部错误'))
 
     return app
 # endregion
@@ -492,3 +490,18 @@ def run_server(
     finally:
         httpd.server_close()
 # endregion
+
+
+# DEFAULT_HOST / DEFAULT_PORT 是从 server_ocr 导入再导出的，列进来才算本模块的公开名字
+# （mypy --strict 不认隐式再导出）。
+__all__ = [
+    'DEFAULT_ENGINES',
+    'DEFAULT_HOST',
+    'DEFAULT_MAX_IMAGE_MB',
+    'DEFAULT_PORT',
+    'ENGINE_TYPES',
+    'OcrEngineRegistry',
+    'build_app',
+    'preload_engines',
+    'run_server',
+]

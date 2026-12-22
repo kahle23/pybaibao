@@ -2,18 +2,11 @@
 
 > 本文档详细记录 `baibao.data` 包中各子模块的使用方法。data 包聚焦于**数据定义**：货币查询与字段元数据。
 
-## 目录
-
-- [currency - 货币模块](#1-currency---货币模块)
-- [meta - 元数据模块](#2-meta---元数据模块)
-
----
-
-## 1. currency - 货币模块
+## currency - 货币模块
 
 提供币种数据对象 `Currency` 及相关查询、管理工具。内置人民币、美元、欧元、英镑、俄罗斯卢布、港币、新加坡元等常用货币。
 
-### 1.1 数据结构
+### 数据结构
 
 ```python
 from baibao.data import currency
@@ -24,7 +17,7 @@ from baibao.data import currency
 # name:   名字，如 人民币、美元
 ```
 
-### 1.2 查询货币
+### 查询货币
 
 ```python
 from baibao.data import currency
@@ -47,7 +40,7 @@ c = currency.search_first("GBP")
 c = currency.search_first("新加坡")
 ```
 
-### 1.3 获取符号快捷方法
+### 获取符号快捷方法
 
 ```python
 from baibao.data import currency
@@ -60,7 +53,7 @@ symbol = currency.get_symbol_by_code("UNKNOWN", default="N/A")  # "N/A"
 symbol = currency.get_symbol_by_code("")          # ""（空输入直接返回默认值）
 ```
 
-### 1.4 新增币种
+### 新增币种
 
 ```python
 from baibao.data import currency
@@ -78,10 +71,13 @@ ok = currency.add(symbol="", code="XXX", name="测试")
 print(ok)  # False
 ```
 
-### 1.5 删除币种
+### 删除币种
 
 ```python
 from baibao.data import currency
+
+# 删除前先新增一枚（内置币种表里没有 KRW，add 见上一节）
+currency.add(symbol="₩", code="KRW", name="韩元")
 
 # 删除成功返回 True
 ok = currency.remove("KRW")
@@ -94,7 +90,7 @@ print(ok)  # False
 
 ---
 
-## 2. meta - 元数据模块
+## meta - 元数据模块
 
 提供字段（`Field`）与样式（`Style`）两类元数据描述，用于动态表格、报告渲染等场景的列定义。
 
@@ -114,7 +110,7 @@ field = Field(
 )
 ```
 
-`Field` 与 `Style` 主要配合 `baibao.render.html` 的表格、图表、指标卡片函数使用，详见 [render 模块文档](../output/render.md)。
+`Field` 与 `Style` 主要配合 `baibao.render.html` 的表格、图表、指标卡片函数使用，详见 [render 模块文档](../render/README.md)。
 
 ---
 

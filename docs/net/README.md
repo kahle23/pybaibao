@@ -1,6 +1,6 @@
 # web — 网站「打开慢」检测
 
-> 回答"网站打开慢到底慢在哪一段"。把一次首页请求拆成 DNS / TCP / TLS / 等响应头 / body 几段分别计时，配上 ping、IP 归属地、首页静态资源概况、单流与并发下载吞吐、国内 / 国际对照，最后自动下结论。命令行入口是 `python -m baibao web_check`，写法见 [cli.md](../cli.md#web_check)。
+> 回答"网站打开慢到底慢在哪一段"。把一次首页请求拆成 DNS / TCP / TLS / 等响应头 / body 几段分别计时，配上 ping、IP 归属地、首页静态资源概况、单流与并发下载吞吐、国内 / 国际对照，最后自动下结论。命令行入口是 `python -m baibao web_check`，写法见本篇[命令行：web_check](#命令行web_check)。
 
 ## 模块概述
 
@@ -39,13 +39,13 @@ if result.fatal:                              # 域名解析不了、首页完�
 
 ## 跑一整套检测
 
-```python
+```text
 check_website(url, options=None, *, on_progress=None) -> WebCheckResult
 ```
 
 地址缺协议时按 `https` 补上。参数不合法时抛 `ValueError`，而且是在发第一个请求之前：地址不是 http / https、并发档位超限、`user_agent` 为空或含控制字符、`target_file` 不是合法地址。
 
-`WebCheckOptions` 的字段（命令行选项与它一一对应，映射见 [cli.md](../cli.md#web_check)）：
+`WebCheckOptions` 的字段（命令行选项与它一一对应，映射见本篇[命令行：web_check](#命令行web_check)）：
 
 | 参数 | 类型 | 必填 | 默认值 | 说明 |
 |------|------|------|--------|------|
@@ -191,6 +191,61 @@ check_website(url, options=None, *, on_progress=None) -> WebCheckResult
 | `connect_failures` | 连上之前失败的其他地址 |
 
 `ping_stats` 在系统没有 ping 命令时抛 `OSError`，ping 整体超时抛 `subprocess.TimeoutExpired`。
+
+## 命令行：web_check
+
+对指定 URL 跑一整套检测并自动下结论。只用标准库，没有必须装的依赖；certifi 没装时会在检测 HTTPS 站点前自动安装（装不上不影响检测）。
+
+### 用法
+
+```bash
+python -m baibao web_check <url> [选项]
+```
+
+| 选项 | 类型 | 必填 | 默认值 | 说明 |
+|------|------|------|--------|------|
+| `url` | str | 是 | — | 要检测的 URL（建议带 scheme，如 `https://...`；缺省按 `https`） |
+| `--runs N` | int | 否 | `3` | 首页计时 / 单流吞吐的采样次数 |
+| `--ping-count N` | int | 否 | `10` | ping 次数 |
+| `--streams N[,N...]` | str | 否 | `4,8` | 并发测试的流数档位，逗号分隔；每档 1~16 路、最多 4 档，超出直接报参数错误 |
+| `--timeout SEC` | float | 否 | `15` | 单请求超时秒数 |
+| `--out DIR` | 路径 | 否 | `.baibao/tmp/web_check` | 报告输出目录（相对执行命令时的当前目录） |
+| `--quick` | 开关 | 否 | 关 | 快速模式：采样次数减半，只测 4 并发 |
+| `--no-geo` | 开关 | 否 | 关 | 跳过 IP 归属地查询 |
+| `--no-control` | 开关 | 否 | 关 | 跳过国内 / 国际对照测速 |
+| `--insecure` | 开关 | 否 | 关 | 跳过 HTTPS 证书校验（公司 TLS 解密网关场景） |
+| `--browser-ua` | 开关 | 否 | 关 | 用浏览器 UA 发请求（站点对非浏览器 UA 只回跳转壳页 / 反爬验证页时用） |
+| `--user-agent UA` | str | 否 | 工具自身标识 | 自定义 User-Agent（优先于 `--browser-ua`） |
+| `--target-file URL` | str | 否 | 自动挑选 | 手动指定吞吐测试用的文件（建议同源、512 KB 以上）；不指定则自动挑选 |
+
+### 示例
+
+```bash
+# 完整检测（3 次采样、4/8 并发、归属地、国内外对照）
+python -m baibao web_check https://example.com/
+
+# 快速模式，跳过归属地与对照
+python -m baibao web_check https://example.com/ --quick --no-geo --no-control
+
+# 站点对非浏览器 UA 只回壳页 / 验证页时（结论里会有提示），换浏览器 UA 复测
+python -m baibao web_check https://example.com/ --browser-ua
+
+# 自动挑到的吞吐目标太小时，手动指定一个同源的大文件（输出里标「手动指定」）
+python -m baibao web_check https://example.com/ --target-file https://example.com/static/big.zip
+
+# 只要干净的摘要（丢弃 stderr 的进度日志；--delim 便于夹杂日志时精准截取；PowerShell 用 2>$null）
+python -m baibao web_check https://example.com/ --delim __WEB_CHECK__ 2>/dev/null
+```
+
+### 输出
+
+- **检测摘要走 stdout**（结论 + 处置建议 + 几行关键数字 + 报告路径，顺序同报告），**探测进度走 stderr**（日志）；脚本化调用加 `2>$null` / `2>/dev/null` 即可拿干净输出。
+- `--out` 目录（默认是当前目录下的 `.baibao/tmp/web_check/`）里成对落盘：`report_<主机名>_<时间戳>.md`（Markdown 报告）与 `data_<主机名>_<时间戳>.json`（原始数据）。
+- 摘要第一行给各级结论的条数，结论按级别排序（没有异常和注意时写「无异常」），后面是处置建议、几行关键数字、报告路径。各级标签的含义见上文[自动结论](#自动结论)。
+- 单个步骤失败只记进报告的「执行异常」一节，检测照常完成；只有域名解析不了或首页完全打不开才算检测没做成（同样留档）。
+- 退出码遵循框架约定：失败 exit 1，检测跑完 exit 0。
+
+> 选项和库参数的对应：除 `--out`、`--delim` 是命令行专属外，其余选项就是 `WebCheckOptions` 的同名字段，`--browser-ua` 对应 `user_agent=BROWSER_USER_AGENT`。
 
 ## 已知坑与版本兼容
 

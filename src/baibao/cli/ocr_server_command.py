@@ -29,10 +29,18 @@ import argparse
 from typing import Any
 
 from pykunlun.cli import CliContext, Command
-from pykunlun.system import pip
-from pykunlun.util import logutil
+from pykunlun.util import logutil, modutil
 
 from baibao.ai.ocr import OcrCfg
+from baibao.ai.ocr.server import (
+    DEFAULT_ENGINES,
+    DEFAULT_HOST,
+    DEFAULT_MAX_IMAGE_MB,
+    DEFAULT_PORT,
+    ENGINE_TYPES,
+    preload_engines,
+    run_server,
+)
 
 log = logutil.getLogger(__name__)
 
@@ -61,20 +69,21 @@ class OcrServerCommand(Command):
 
     @property
     def usage(self) -> str:
+        engines = ", ".join(ENGINE_TYPES)
         return (
-            "python -m baibao ocr_server [选项]"
-            "  （引擎: rapid, easy, paddle, paddle2, paddle3；默认: rapid）\n"
+            f"python -m baibao ocr_server [选项]"
+            f"  （引擎: {engines}；默认: {DEFAULT_ENGINES}）\n"
             "\n"
             "选项:\n"
-            "      --host HOST            监听地址（默认: 127.0.0.1）\n"
-            "  -p, --port PORT            监听端口（默认: 8000；0=由系统分配空闲端口）\n"
-            "      --engines LIST         预加载引擎，逗号分隔（默认: rapid；如 rapid,easy,paddle,paddle2,paddle3）\n"
+            f"      --host HOST            监听地址（默认: {DEFAULT_HOST}）\n"
+            f"  -p, --port PORT            监听端口（默认: {DEFAULT_PORT}；0=由系统分配空闲端口）\n"
+            f"      --engines LIST         预加载引擎，逗号分隔（默认: {DEFAULT_ENGINES}；如 {engines}）\n"
             "      --lang CODE            识别语言，作用于所有预加载引擎（默认: ch；如 en、japan、ko、ch_tra）\n"
             "      --gpu                  启用 GPU（easy 需 CUDA 版 torch；paddle 需 paddlepaddle-gpu；rapid 恒 CPU）\n"
-            "      --cpu-threads N        CPU 推理线程数（仅 paddle 引擎生效）\n"
+            "      --cpu-threads N        CPU 推理线程数（装的是 paddleocr 3.x 时生效）\n"
             "      --no-angle-cls         关闭角度/方向分类（更快，但倾斜文本识别变差）\n"
             "      --default-engine NAME  默认引擎（请求未指定 engine 时使用；默认取 --engines 的第一个）\n"
-            "      --max-image-mb N       单次请求图片大小上限（默认: 16 MB）\n"
+            f"      --max-image-mb N       单次请求图片大小上限（默认: {DEFAULT_MAX_IMAGE_MB} MB）\n"
             "  -h, --help                  显示帮助信息\n"
             "\n"
             "示例:\n"
@@ -93,19 +102,19 @@ class OcrServerCommand(Command):
         )
         parser.add_argument(
             '--host',
-            default='127.0.0.1',
-            help='监听地址（默认: 127.0.0.1）',
+            default=DEFAULT_HOST,
+            help=f'监听地址（默认: {DEFAULT_HOST}）',
         )
         parser.add_argument(
             '-p', '--port',
             type=int,
-            default=8000,
-            help='监听端口（默认: 8000；传 0 由系统分配空闲端口）',
+            default=DEFAULT_PORT,
+            help=f'监听端口（默认: {DEFAULT_PORT}；传 0 由系统分配空闲端口）',
         )
         parser.add_argument(
             '--engines',
-            default='rapid',
-            help='预加载引擎，逗号分隔（默认: rapid；可选 rapid,easy,paddle,paddle2,paddle3）',
+            default=DEFAULT_ENGINES,
+            help=f'预加载引擎，逗号分隔（默认: {DEFAULT_ENGINES}；可选 {",".join(ENGINE_TYPES)}）',
         )
         parser.add_argument(
             '--lang',
@@ -121,7 +130,7 @@ class OcrServerCommand(Command):
             '--cpu-threads',
             type=int,
             default=None,
-            help='CPU 推理线程数（仅 paddle 引擎生效）',
+            help='CPU 推理线程数（装的是 paddleocr 3.x 时生效）',
         )
         parser.add_argument(
             '--no-angle-cls',
@@ -136,8 +145,8 @@ class OcrServerCommand(Command):
         parser.add_argument(
             '--max-image-mb',
             type=int,
-            default=16,
-            help='单次请求图片大小上限，单位 MB（默认: 16）',
+            default=DEFAULT_MAX_IMAGE_MB,
+            help=f'单次请求图片大小上限，单位 MB（默认: {DEFAULT_MAX_IMAGE_MB}）',
         )
         return parser.parse_args(args)
     # endregion
@@ -150,26 +159,8 @@ class OcrServerCommand(Command):
         Returns:
             True 表示正常退出（Ctrl+C）；False 表示参数错误或引擎加载失败。
         """
-        args = ctx.current_args
-        # 延迟导入 server 模块：避免 baibao help 等无关命令也连带加载 bottle。
-        # bottle 是 server 的唯一直接依赖，未安装时自动安装（与 EasyOcr/PaddleOcr
-        # 的自动安装策略一致，保证「开箱即用」）。
         try:
-            import bottle  # noqa: F401  # pyright: ignore[reportUnusedImport]
-        except ImportError:
-            success, msg = pip.install('bottle')
-            if not success:
-                log.error(f"bottle 库未安装，自动安装失败: {msg}\n请手动运行: pip install bottle")
-                return False
-
-        from baibao.ai.ocr.server import (
-            ENGINE_TYPES,
-            preload_engines,
-            run_server,
-        )
-
-        try:
-            ns = self._parse_args(args)
+            ns = self._parse_args(ctx.current_args)
         except SystemExit:
             return False
 
@@ -191,7 +182,17 @@ class OcrServerCommand(Command):
             log.error(f"--max-image-mb 必须 ≥ 1，实际: {ns.max_image_mb}")
             return False
 
-        # ---- 2) 预加载引擎（耗时操作）----
+        # ---- 2) 确认 bottle 已安装 ----
+        # 参数校验通过后才做，参数写错不会白触发一次安装。
+        # server 模块本身在导入期不加载 bottle（bottle 只在 build_app 里按需导入），
+        # 常量和函数因此可以在本模块顶部导入。
+        try:
+            modutil.import_module('bottle')
+        except ImportError as e:
+            log.error(f"{e}；请手动运行: pip install bottle")
+            return False
+
+        # ---- 3) 预加载引擎（耗时操作）----
         options = OcrCfg(
             lang=ns.lang,
             gpu=ns.gpu,
@@ -205,7 +206,7 @@ class OcrServerCommand(Command):
             log.error("加载 OCR 引擎失败: %s", e)
             return False
 
-        # ---- 3) 启动 HTTP 服务（阻塞，直到 Ctrl+C）----
+        # ---- 4) 启动 HTTP 服务（阻塞，直到 Ctrl+C）----
         run_server(
             registry,
             host=ns.host,

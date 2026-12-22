@@ -22,7 +22,7 @@
 ## 安装与依赖
 
 - PyMuPDF、numpy 按需加载：第一次真正用到时才导入，没装会自动安装；`import baibao.office.pdf` 本身不需要它们。
-- 局部 OCR 走 `baibao.ai.ocr` 的引擎链，引擎依赖见 [ai/ai.md](../ai/ai.md)，默认本地 rapid 引擎。
+- 局部 OCR 走 `baibao.ai.ocr` 的引擎链，引擎依赖见 [ai/ocr.md](../ai/ocr.md)，默认本地 rapid 引擎。
 - 写译文要有能嵌入的中文字体：自动在 Windows（黑体、等线、宋体）、macOS（苹方）、Linux（Noto、文泉驿）里找；都找不到时在样式里用 `font_path` 指定。一份 PDF 里要混用几种文字（比如中文里夹阿拉伯语），`font_path` 给一组字体文件。
 - 已在 PyMuPDF 2.1、numpy 2.5、Python 3.13 上验证。
 

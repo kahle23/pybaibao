@@ -9,7 +9,7 @@ EasyOCR 策略实现模块。
 from typing import TYPE_CHECKING, Any
 
 from pykunlun.ai.ocr import OcrCfg, OcrEngine, OcrResult
-from pykunlun.system import pip
+from pykunlun.util import modutil
 
 if TYPE_CHECKING:
     import numpy as np
@@ -22,6 +22,9 @@ _EASY_LANG_MAP: dict[str, list[str]] = {
     'japan': ['ja', 'en'],
     'ko': ['ko', 'en'],
     'ch_tra': ['ch_tra', 'en'],   # 繁体中文
+    # PaddleOCR 的写法（OcrCfg.lang 说明里列的那种）：同一门语言，两种码都认
+    'korean': ['ko', 'en'],
+    'chinese_cht': ['ch_tra', 'en'],
 }
 
 
@@ -80,24 +83,17 @@ class EasyOcr(OcrEngine):
         """
         super().__init__(cfg)
 
+        # easyocr 是重型可选依赖，未安装时自动安装；只在本包缺失时才装，它的依赖坏了不白跑 pip
         try:
-            # easyocr 是重型可选依赖，检查环境不装（mypy 走 overrides 豁免）；
-            # pyright 无按模块豁免机制，缺包报错在此行级豁免
-            import easyocr  # pyright: ignore[reportMissingImports]
-        except ImportError:
-            success, msg = pip.install('easyocr')
-            if not success:
-                raise ImportError(
-                    f"easyocr 库未安装，自动安装失败: {msg}\n"
-                    "请手动运行: pip install easyocr"
-                )
-            import easyocr  # pyright: ignore[reportMissingImports]
+            easyocr = modutil.import_module('easyocr')
+        except ImportError as e:
+            raise ImportError(f"{e}\n请手动运行: pip install easyocr") from e
 
         self._langs: list[str] = langs_from_code(cfg.lang)
         self._gpu: bool = cfg.gpu
         # easyocr 无类型标注（项目不做 stubs）：实例收口为显式 Any——
         # reportUnknown* 只报 Unknown、不报显式 Any；返回结构在用到处按真实形状注解。
-        self._reader: Any = easyocr.Reader(  # pyright: ignore[reportUnknownMemberType]
+        self._reader: Any = easyocr.Reader(
             lang_list=self._langs,
             gpu=self._gpu,
         )

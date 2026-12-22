@@ -33,13 +33,16 @@ OCR 模块，提供多种 OCR 策略实现。
      recognize("image.png", ocr_name="my")
 """
 
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from pykunlun.ai.ocr import OcrCfg, OcrEngine, OcrManager, OcrResult, RapidOcr
 
 from .easy_ocr import EasyOcr, langs_from_code
 from .paddle_ocr import PaddleOcr, PaddleOcrV2, PaddleOcrV3, get_paddleocr_version
 from .server_ocr import ServerOcr
+
+if TYPE_CHECKING:
+    import numpy as np
 
 # region ======== 引擎类型 → 实现类 工厂 ========
 # 引擎类型与实现类的映射。引擎间的参数差异（语言码、gpu/device、cpu_threads、角度分类）
@@ -52,6 +55,13 @@ _ENGINE_CLASSES: dict[str, type[OcrEngine]] = {
     'paddle3': PaddleOcrV3,
     'server': ServerOcr,
 }
+
+#: 支持的全部引擎类型。CLI 的 ``--engine``、ocr_server 可加载的引擎、/ocr 的 ``engine`` 参数
+#: 都从这里取，新增引擎只改上面那张表。
+ENGINE_TYPES: tuple[str, ...] = tuple(_ENGINE_CLASSES)
+
+#: 默认引擎。命令行、ocr_server、模块级默认实例都用它：模型约 30MB、装得快，中文够用。
+DEFAULT_ENGINE = 'rapid'
 
 
 def build_ocr_engine(
@@ -73,7 +83,7 @@ def build_ocr_engine(
     :class:`OcrCfg`，而由本函数的关键字参数透传给 :class:`ServerOcr`；非 server 引擎忽略之。
 
     Args:
-        engine_type: 引擎类型：``rapid`` / ``easy`` / ``paddle`` / ``paddle2`` / ``paddle3`` / ``server``。
+        engine_type: 引擎类型，取值见 :data:`ENGINE_TYPES`。
             ``rapid`` 为轻量本地默认（rapidocr + onnxruntime，模型内置、恒 CPU、中英文）；
             ``paddle`` 为自动分发器，按已装 paddleocr 版本选 V2/V3；
             ``server`` 不加载本地模型，而是转发给运行中的 ``baibao ocr_server``。
@@ -98,20 +108,44 @@ def build_ocr_engine(
             timeout=server_timeout,
         )
     return cls(cfg)
+
+
+def result_to_dict(r: OcrResult) -> dict[str, Any]:
+    """
+    把一条识别结果转成可直接 JSON 序列化的字典（CLI 的 ``--details`` 与 ocr_server 共用这一个形状）。
+
+    坐标统一转成原生 int：底层引擎可能返回 numpy 标量（如 np.int32 / np.float32），
+    直接交给 json.dumps 会抛 ``... is not JSON serializable``。
+    """
+    return {
+        'text': r.text,
+        'confidence': round(float(r.confidence), 4),
+        'bbox': [[int(p[0]), int(p[1])] for p in (r.bbox or [])],
+    }
 # endregion
 
 
 # region ======== 模块级具名实例管理（兼容旧 API，背后由 OcrManager 单例托管） ========
+def _create_default_engine(manager: OcrManager, name: str) -> None:
+    """
+    默认实例首次被取用时才创建（由 :class:`OcrManager` 在自己的锁内调用，并发下只建一次）。
+
+    只接管默认名；其他名字没注册就是没注册，照旧由管理器抛 ``ValueError``。
+    """
+    if name == OcrManager.DEFAULT_NAME:
+        manager.register_engine(name, build_ocr_engine(DEFAULT_ENGINE, OcrCfg()))
+
+
 # 托管具名实例的默认管理器。类注册表留空（本模块直接 register_engine 实例），
 # 仅用其实例注册表与 get/recognize 便捷能力。
-_default_manager = OcrManager()
+_default_manager = OcrManager(config_loader=_create_default_engine)
 
 
 def get_ocr_engine(ocr_name: str | None = None) -> OcrEngine:
     """
     获取指定配置名对应的 OcrEngine 实例。
 
-    对于默认配置名，如果尚未设置，会自动创建 EasyOcr 实例。
+    默认配置名尚未设置时，首次取用会自动创建默认引擎（:data:`DEFAULT_ENGINE`）。
 
     Args:
         ocr_name: OCR 配置名，如果不传则使用默认配置名。
@@ -122,15 +156,7 @@ def get_ocr_engine(ocr_name: str | None = None) -> OcrEngine:
     Raises:
         ValueError: 指定的配置名对应的 OcrEngine 不存在时抛出。
     """
-    name = ocr_name or OcrManager.DEFAULT_NAME
-    try:
-        return _default_manager.get_engine(name)
-    except ValueError:
-        if name == OcrManager.DEFAULT_NAME:
-            engine = EasyOcr(OcrCfg())
-            _default_manager.register_engine(name, engine)
-            return engine
-        raise
+    return _default_manager.get_engine(ocr_name)
 
 
 def set_ocr_engine(ocr_name: str, engine: OcrEngine) -> None:
@@ -159,7 +185,7 @@ def remove_ocr_engine(ocr_name: str | None = None) -> None:
     _default_manager.unregister_engine(ocr_name)
 
 
-def recognize(image: str | Any, ocr_name: str | None = None) -> str:
+def recognize(image: "str | np.ndarray[Any, np.dtype[Any]]", ocr_name: str | None = None) -> str:
     """
     识别图片中的文字，返回纯文本结果。
 
@@ -173,7 +199,9 @@ def recognize(image: str | Any, ocr_name: str | None = None) -> str:
     return get_ocr_engine(ocr_name).recognize(image)
 
 
-def recognize_with_details(image: str | Any, ocr_name: str | None = None) -> list[OcrResult]:
+def recognize_with_details(
+    image: "str | np.ndarray[Any, np.dtype[Any]]", ocr_name: str | None = None
+) -> list[OcrResult]:
     """
     识别图片中的文字，返回包含位置与置信度的详细结果。
 
@@ -188,12 +216,12 @@ def recognize_with_details(image: str | Any, ocr_name: str | None = None) -> lis
 
 
 def recognize_and_draw(
-    image: str | Any,
+    image: "str | np.ndarray[Any, np.dtype[Any]]",
     color: tuple[int, int, int] = (0, 255, 0),
     thickness: int | None = None,
     output_path: str | None = None,
     ocr_name: str | None = None,
-) -> Any:
+) -> "np.ndarray[Any, np.dtype[Any]]":
     """
     识别图片中的文字，并在图片上绘制边界框与文本标签。
 
@@ -214,6 +242,8 @@ def recognize_and_draw(
 
 
 __all__ = [
+    'DEFAULT_ENGINE',
+    'ENGINE_TYPES',
     'EasyOcr',
     'OcrCfg',
     'OcrEngine',
@@ -232,5 +262,6 @@ __all__ = [
     'recognize_and_draw',
     'recognize_with_details',
     'remove_ocr_engine',
+    'result_to_dict',
     'set_ocr_engine',
 ]

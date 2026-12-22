@@ -6,7 +6,7 @@
 
 ---
 
-## 1. 模块结构
+## 模块结构
 
 | 子模块 | 说明 |
 |--------|------|
@@ -15,9 +15,9 @@
 
 ---
 
-## 2. 邮件发送功能
+## 邮件发送功能
 
-### 2.1 核心类与函数
+### 核心类与函数
 
 | 名称 | 类型 | 说明 |
 |------|------|------|
@@ -32,7 +32,7 @@
 | `send_text()` | function | 发送纯文本邮件 |
 | `send_html()` | function | 发送 HTML 邮件 |
 
-### 2.2 配置（EmailCfg）
+### 配置（EmailCfg）
 
 #### 属性
 
@@ -62,13 +62,22 @@ config = EmailCfg(
     sender_name="我的邮箱"
 )
 
-# 方式二：从 JSON 文件加载
-config = EmailCfg.load_from_json_cfg("email_config.json")
+# 方式二：从 JSON 文件加载（文件不存在会抛 FileNotFoundError）
+# config = EmailCfg.load_from_json_cfg("email_config.json")
 ```
 
 #### 验证配置
 
 ```python
+from baibao.message.email import EmailCfg
+
+config = EmailCfg(
+    send_server="smtp.qq.com",
+    username="your_email@qq.com",
+    password="your_auth_code",
+    receive_server="imap.qq.com",
+)
+
 # 验证发送配置
 config.validate_send_config()
 
@@ -76,7 +85,7 @@ config.validate_send_config()
 config.validate_receive_config()
 ```
 
-### 2.3 使用 EmailClient 直接发送
+### 使用 EmailClient 直接发送
 
 #### 发送纯文本邮件
 
@@ -155,7 +164,7 @@ client.send(
 | `attachments` | list \| None | 否 | 附件文件路径列表 |
 | `is_html` | bool | 否 | 内容是否为 HTML 格式，默认 `False` |
 
-### 2.4 使用快捷函数（多配置管理）
+### 使用快捷函数（多配置管理）
 
 适合需要管理多个邮件服务器配置的场景。
 
@@ -175,7 +184,11 @@ email.set_client("qq", {
 
 # 方式二：使用 EmailCfg 对象
 from baibao.message.email import EmailCfg
-config = EmailCfg(...)
+config = EmailCfg(
+    send_server="smtp.qq.com",
+    username="your_email@qq.com",
+    password="your_auth_code",
+)
 email.set_client("work", config)
 
 # 方式三：直接使用 EmailClient 实例
@@ -219,6 +232,15 @@ result = email.send(
 #### 其他管理函数
 
 ```python
+from baibao.message import email
+
+# 先注册一个配置（字典字段同 EmailCfg）
+email.set_client("qq", {
+    "send_server": "smtp.qq.com",
+    "username": "your_email@qq.com",
+    "password": "your_auth_code",
+})
+
 # 获取客户端实例
 client = email.get_client("qq")
 
@@ -229,7 +251,7 @@ email.remove_client("qq")
 email.clear()
 ```
 
-### 2.5 发送结果（EmailSendResult）
+### 发送结果（EmailSendResult）
 
 ```python
 from baibao.message.email import EmailSendResult
@@ -245,7 +267,7 @@ result.failed_recipients  # 投递失败的收件人字典，空字典表示全�
 
 ---
 
-## 3. 注意事项
+## 注意事项
 
 - `password` 字段通常需要使用邮箱的**授权码**，而非登录密码
 - 端口 465 使用 SSL 加密，端口 25 使用 STARTTLS 加密

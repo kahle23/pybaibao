@@ -50,6 +50,43 @@ def _major_version(version: str | None) -> int:
         return int(str(version).split('.')[0])
     except (ValueError, IndexError):
         return 0
+
+
+def _import_paddleocr(user: str, version_hint: str) -> Any:
+    """
+    导入 paddleocr 的 ``PaddleOCR`` 类；导不进来时按原因抛带提示的 ImportError。
+
+    V2 / V3 两个封装类都不自动安装（装哪个版本由调用方定）。导入失败分三种，提示各不相同：
+    paddleocr 没装、装了但缺依赖、装了但导不进去。
+    """
+    try:
+        # paddleocr 是重型可选依赖，检查环境不装（mypy 走 overrides 豁免）；
+        # pyright 无按模块豁免机制，缺包报错与导入绑定 Unknown 在此行级豁免
+        from paddleocr import PaddleOCR  # pyright: ignore[reportMissingImports, reportUnknownVariableType]
+    except ImportError as e:
+        if isinstance(e, ModuleNotFoundError) and e.name == 'paddleocr':
+            hint = (
+                f"paddleocr 未安装，无法初始化 {user}。\n"
+                f"请先安装 {version_hint}\n"
+                "或直接使用 PaddleOcr（自动按已装版本选择 V2/V3）。"
+            )
+        elif isinstance(e, ModuleNotFoundError):
+            # 缺的是 paddleocr 依赖的别的模块。paddleocr 2.x 的包不声明 paddlepaddle 依赖，
+            # 所以缺 paddle 时要点名让用户自己装
+            fix = (
+                'paddleocr 2.x 的包不会自动安装 paddlepaddle，请手动运行: pip install paddlepaddle'
+                if e.name == 'paddle'
+                else '请重装 paddleocr 把依赖带齐: pip install --force-reinstall paddleocr'
+            )
+            hint = f"paddleocr 已安装，但缺少依赖模块 {e.name}，无法初始化 {user}。\n{fix}"
+        else:
+            hint = (
+                f"paddleocr 已安装，但导入失败，无法初始化 {user}：{e}\n"
+                "多半是依赖（paddlepaddle / paddlex / torch）安装异常，或与当前 Python 版本不兼容。\n"
+                "可重装: pip install --force-reinstall paddleocr"
+            )
+        raise ImportError(hint) from e
+    return PaddleOCR  # pyright: ignore[reportUnknownVariableType]
 # endregion
 
 
@@ -71,8 +108,9 @@ class PaddleOcrV2(OcrEngine):
         from baibao.ai.ocr.paddle_ocr import PaddleOcrV2
         from pykunlun.ai.ocr import OcrCfg
 
-        ocr = PaddleOcrV2(OcrCfg())                              # 默认（中英文 + 角度分类）
+        ocr = PaddleOcrV2(OcrCfg())                              # 默认（中英文 + 角度分类，CPU）
         ocr = PaddleOcrV2(OcrCfg(lang='en', use_angle_cls=False))
+        ocr = PaddleOcrV2(OcrCfg(gpu=True))                      # GPU（需装 paddlepaddle-gpu）
     """
 
     engine_type = 'paddle2'
@@ -82,29 +120,24 @@ class PaddleOcrV2(OcrEngine):
         初始化 paddleocr 2.x 策略。
 
         Args:
-            cfg: OCR 配置（``lang`` / ``use_angle_cls`` 生效）。
+            cfg: OCR 配置。``lang`` / ``use_angle_cls`` / ``gpu`` 生效：``gpu`` 传给 paddleocr 的
+                ``use_gpu``，默认 ``False`` 是 CPU（paddleocr 2.x 自己的默认值是 ``True``，这里
+                不跟它走）。装的是 CPU 版 paddlepaddle 时，``gpu=True`` 不报错，paddleocr 自己
+                改回 CPU。``cpu_threads`` 不传：2.x 要开了 mkldnn 它才起作用，本类不开 mkldnn。
 
         Raises:
             ImportError: paddleocr 未安装。本类不做自动安装，请先手动安装
                 ``paddleocr>=2.7,<3``，或直接使用 :class:`PaddleOcr`（自动安装并按版本分发）。
         """
         super().__init__(cfg)
-
-        try:
-            # paddleocr 是重型可选依赖，检查环境不装（mypy 走 overrides 豁免）；
-            # pyright 无按模块豁免机制，缺包报错与导入绑定 Unknown 在此行级豁免
-            from paddleocr import PaddleOCR  # pyright: ignore[reportMissingImports, reportUnknownVariableType]
-        except ImportError as e:
-            raise ImportError(
-                "paddleocr 未安装，无法初始化 PaddleOcrV2。\n"
-                "请先安装 2.x：pip install \"paddleocr>=2.7,<3\"\n"
-                "或直接使用 PaddleOcr（自动按已装版本选择 V2/V3）。"
-            ) from e
+        PaddleOCR = _import_paddleocr('PaddleOcrV2', '2.x：pip install "paddleocr>=2.7,<3"')
 
         self._lang: str = cfg.lang
         self._use_angle_cls: bool = cfg.use_angle_cls
-        # paddleocr 无类型标注（项目不做 stubs）：实例收口为显式 Any（同 V3 口径）
-        self._ocr: Any = PaddleOCR(use_angle_cls=cfg.use_angle_cls, lang=cfg.lang)
+        # paddleocr 无类型标注（项目不做 stubs）：实例收口为显式 Any（同 V3 口径）。
+        # use_gpu 按配置显式传：paddleocr 2.x 自己的默认值是 True，不传的话装了 GPU 版
+        # paddlepaddle（paddlepaddle-gpu）就会用 GPU，和 cfg.gpu=False 对不上
+        self._ocr: Any = PaddleOCR(use_angle_cls=cfg.use_angle_cls, lang=cfg.lang, use_gpu=cfg.gpu)
 
     @property
     def lang(self) -> str:
@@ -187,15 +220,7 @@ class PaddleOcrV3(OcrEngine):
                 ``paddleocr>=3``，或直接使用 :class:`PaddleOcr`。
         """
         super().__init__(cfg)
-
-        try:
-            from paddleocr import PaddleOCR  # pyright: ignore[reportMissingImports, reportUnknownVariableType]
-        except ImportError as e:
-            raise ImportError(
-                "paddleocr 未安装，无法初始化 PaddleOcrV3。\n"
-                "请先安装 3.x：pip install \"paddleocr>=3\"\n"
-                "或直接使用 PaddleOcr（自动按已装版本选择 V2/V3）。"
-            ) from e
+        PaddleOCR = _import_paddleocr('PaddleOcrV3', '3.x：pip install "paddleocr>=3"')
 
         self._lang: str = cfg.lang
         self._use_textline_orientation: bool = cfg.use_angle_cls
@@ -204,7 +229,7 @@ class PaddleOcrV3(OcrEngine):
         # （改走 run_mode='paddle' 纯 CPU）；GPU 场景 mkldnn 本就不适用，无副作用。
         # 注意：CPU 环境下底层（paddlex / torch）会打印若干良性 UserWarning（典型如
         # "'pin_memory' ... no accelerator is found"、"No ccache found"），属第三方库
-        # 内部行为，不影响识别结果，此处不拦截。详见 docs/ai.md「PaddleOCR 版本与已知坑」。
+        # 内部行为，不影响识别结果，此处不拦截。详见 docs/ai/ocr.md「PaddleOCR 版本与已知坑」。
         kwargs: dict[str, Any] = {
             'use_doc_orientation_classify': False,
             'use_doc_unwarping': False,
@@ -304,8 +329,9 @@ class PaddleOcr(OcrEngine):
 
         Args:
             cfg: OCR 配置。``use_angle_cls`` 的语义对 V2 / V3 均有效
-                （V3 中映射为 ``use_textline_orientation``）；``gpu`` / ``cpu_threads``
-                仅 V3 生效（2.x 不支持，忽略）。
+                （V3 中映射为 ``use_textline_orientation``）；``gpu`` 对两版都生效
+                （V2 传 ``use_gpu``，V3 传 ``device='gpu:0'``）；``cpu_threads`` 只有 V3 生效
+                （2.x 要开了 mkldnn 才起作用，V2 不开）。
 
         Raises:
             ImportError: paddleocr 未安装且自动安装失败。
@@ -339,7 +365,7 @@ class PaddleOcr(OcrEngine):
             self._delegate: PaddleOcrV2 | PaddleOcrV3 = PaddleOcrV3(delegate_cfg)
             self._impl = 'paddle3'
         else:
-            # 2.x 不直接支持 gpu/cpu_threads，忽略这两个参数（仅 lang/use_angle_cls 生效）。
+            # V2 同样按 cfg.gpu 传 use_gpu；cpu_threads 对 2.x 不生效（原因见 PaddleOcrV2）。
             delegate_cfg = dataclasses.replace(cfg, engine_type='paddle2')
             self._delegate = PaddleOcrV2(delegate_cfg)
             self._impl = 'paddle2'

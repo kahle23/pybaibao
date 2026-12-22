@@ -1,21 +1,14 @@
 # render 模块使用指南
 
-> `baibao.render` 包聚焦于**内容渲染**，包含两个子模块：模板引擎（template）与 HTML 报告片段构建（html）。
+> `baibao.render` 包聚焦于**内容渲染**，包含两个子模块：模板引擎（template）与 HTML 报告片段构建（html）。HTML 转 xlsx 见 [convert.md](./convert.md)。
 
-## 目录
-
-- [template - 模板引擎模块](#1-template---模板引擎模块)
-- [html - HTML 报告片段模块](#2-html---html-报告片段模块)
-
----
-
-## 1. template - 模板引擎模块
+## template - 模板引擎模块
 
 提供基于策略模式的模板引擎抽象，内置 Jinja2 实现。支持模板字符串 / 文件 / 流的渲染、自定义过滤器、全局变量、运行时切换引擎。
 
 jinja2 库会在首次使用时自动安装。
 
-### 1.1 渲染模板字符串
+### 渲染模板字符串
 
 ```python
 from baibao.render.template import render_string_to_string
@@ -29,10 +22,17 @@ result = render_string_to_string("{{ name | upper }}", name="hello")
 print(result)  # HELLO
 ```
 
-### 1.2 渲染模板文件
+### 渲染模板文件
 
 ```python
+from pathlib import Path
+
 from baibao.render.template import render_file_to_string, render_file_to_file
+
+# 造一个模板文件（真实场景里模板已在项目里）
+Path("templates").mkdir(exist_ok=True)
+Path("templates/report.html").write_text("<h1>{{ title }}</h1>", encoding="utf-8")
+Path("output").mkdir(exist_ok=True)   # 输出目录要自己建
 
 # 读取模板文件 → 返回字符串
 result = render_file_to_string("templates/report.html", title="月度报告")
@@ -41,11 +41,14 @@ result = render_file_to_string("templates/report.html", title="月度报告")
 render_file_to_file("templates/report.html", "output/report.html", title="月度报告")
 ```
 
-### 1.3 字符串 → 文件
+### 字符串 → 文件
 
 ```python
+from pathlib import Path
+
 from baibao.render.template import render_string_to_file
 
+Path("output").mkdir(exist_ok=True)   # 输出目录要自己建
 render_string_to_file(
     "<h1>{{ title }}</h1>",
     "output/title.html",
@@ -53,11 +56,14 @@ render_string_to_file(
 )
 ```
 
-### 1.4 自定义 Jinja2Engine
+### 自定义 Jinja2Engine
 
 ```python
+from pathlib import Path
+
 from baibao.render.template import Jinja2Engine
 
+Path("templates").mkdir(exist_ok=True)   # 模板目录要已存在
 engine = Jinja2Engine(
     template_dir="templates",   # 模板文件目录
     auto_escape=False,          # 禁用 HTML 自动转义
@@ -75,7 +81,7 @@ result = engine.render_string_to_string("{{ name | reverse }}", name="Hello")
 print(result)  # olleH
 ```
 
-### 1.5 运行时切换引擎
+### 运行时切换引擎
 
 ```python
 from baibao.render.template import (
@@ -92,7 +98,7 @@ result = render_string_to_string("Hello, {{ name }}!", engine_name="custom", nam
 engine = get_template_engine("custom")
 ```
 
-### 1.6 Jinja2Engine 配置参数
+### Jinja2Engine 配置参数
 
 | 参数 | 类型 | 默认值 | 说明 |
 |------|------|--------|------|
@@ -105,13 +111,13 @@ engine = get_template_engine("custom")
 
 ---
 
-## 2. html - HTML 报告片段模块
+## html - HTML 报告片段模块
 
 提供面向报告场景的 HTML 片段构建函数（表格、柱状图、折线图、指标卡片）。所有输出均经过 HTML 转义以防止 XSS，纯函数无副作用，常配合 `template` 模块拼装完整报告。
 
-> 字段元数据（`Field` / `Style`）来自 [`baibao.data`](../data/data.md#2-meta---元数据模块)。
+> 字段元数据（`Field` / `Style`）来自 [`baibao.data`](../data/README.md#meta---元数据模块)。
 
-### 2.1 表格
+### 表格
 
 ```python
 from baibao.render.html import table_html
@@ -126,15 +132,21 @@ headers = {"name": Field(name="name", display_name="品名"), "amount": None}
 html_str = table_html("水果清单", data, headers)
 ```
 
-### 2.2 柱状图
+### 柱状图
 
 ```python
 from baibao.render.html import topn_single_bar_chart, topn_multi_bar_chart
 from baibao.data import Field, Style
 
+data = [
+    {"region": "华东", "total": 120.5, "profit": 30.2},
+    {"region": "华南", "total": 98.0, "profit": 22.6},
+]
 name_field = Field(name="region", display_name="地区")
 value_field = Field(name="total", display_name="销售额", is_currency=True,
                     currency_value="CNY", style=Style(color="#4e79a7"))
+value_field2 = Field(name="profit", display_name="利润", is_currency=True,
+                     currency_value="CNY", style=Style(color="#f28e2b"))
 
 # 单系列 TopN 水平条形图（按值降序，显示排名）
 topn_single_bar_chart("销售额 TopN", name_field, value_field, data)
@@ -143,7 +155,7 @@ topn_single_bar_chart("销售额 TopN", name_field, value_field, data)
 topn_multi_bar_chart("对比", name_field, [value_field, value_field2], data)
 ```
 
-### 2.3 折线图（纯 SVG）
+### 折线图（纯 SVG）
 
 ```python
 from baibao.render.html import multi_line_chart
@@ -160,11 +172,16 @@ multi_line_chart(
 )
 ```
 
-### 2.4 指标卡片
+### 指标卡片
 
 ```python
 from baibao.render.html import render_metric_section, MetricGroupSpec, MetricSpec
 
+data = {
+    "order_summary": [
+        {"order_count": 128, "total_income": "88000.00", "settle_currency": "CNY"},
+    ],
+}
 specs = [
     MetricGroupSpec(
         title="订单概览",
@@ -182,7 +199,7 @@ html_str = render_metric_section(specs, data)
 `MetricSpec.format_type` 取值：`currency`（货币）、`count`（计数 + unit）、`percent`（百分比）。
 `MetricGroupSpec.layout` 取值：`per_currency_grid`（默认，按币种分块）、`flat`（平铺）、`first_row`（仅首行汇总）。
 
-### 2.5 函数一览
+### 函数一览
 
 | 函数 | 说明 |
 |------|------|

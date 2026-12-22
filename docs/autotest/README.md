@@ -32,7 +32,7 @@ python -m playwright install chromium
 
 ## 分包结构
 
-```
+```text
 baibao.autotest
 ├── core/       基础设施层（只被上层依赖）
 │   ├── browser.py      浏览器启动（内置 Chromium 优先 + 本地 Chrome/Edge 兜底）
@@ -74,7 +74,7 @@ baibao.autotest
 
 ## 快速上手
 
-### 1. 写页面对象（继承 BasePage）
+### 写页面对象（继承 BasePage）
 
 ```python
 from baibao.autotest.page import BasePage
@@ -91,7 +91,7 @@ class AssetListPage(BasePage):
         self.wait_ready()
 ```
 
-### 2. 写接口客户端（继承 ApiBase，复用登录态）
+### 写接口客户端（继承 ApiBase，复用登录态）
 
 ```python
 from baibao.autotest.api import ApiBase
@@ -104,7 +104,7 @@ class AssetApi(ApiBase):
         return self._parse_json(self._post("/oa/asset/record/delete", {"ids": list(ids)}))
 ```
 
-### 3. 启用基础 fixture（项目根 conftest.py）
+### 启用基础 fixture（项目根 conftest.py）
 
 ```python
 # conftest.py
@@ -115,7 +115,7 @@ pytest_plugins = ["baibao.autotest.fixtures"]
 角色级 fixture（`storage_state` / `page` / `api_context`）请参考
 `baibao.autotest.fixtures.conftest_template`，复制改造到项目 conftest。
 
-### 4. 配置环境变量（.env）
+### 配置环境变量（.env）
 
 ```ini
 BASE_URL=http://your-host
@@ -186,6 +186,27 @@ python -m baibao autotest probe it-asset --js-file extract.js
 python -m baibao autotest probe "#/oa/asset" --out summary.md --headless
 ```
 
+选项一览：
+
+```text
+TARGET            路由（如 it-asset、#/it-asset）或完整 URL；
+                  Git Bash 下用纯路由（不带开头 # 或 /），免疫 MSYS 路径转换
+--role NAME       角色名，登录态缓存 <role>.json（默认: admin）
+--base-url URL    被测系统基础地址（默认: 环境变量 BASE_URL）
+--auth-dir DIR    登录态缓存目录（默认: .auth）
+--username NAME   登录用户名（默认: 环境变量 ADMIN_USERNAME）
+--password PASS   登录密码（默认: 环境变量 ADMIN_PASSWORD）
+--captcha CODE    验证码（默认: 环境变量 CAPTCHA_VALUE）
+--click-label L   提取前先点击的表单项标签，可重复（展开下拉拿实际选项）
+--brief           超简略模式：只留骨架，去掉当前值/首行样本/分页数据
+--js CODE         自定义提取 JS（表达式或箭头函数），返回结果的紧凑 JSON
+--js-file PATH    从 UTF-8 文件读自定义 JS（传 - 读 stdin）；含引号 JS 用此项
+--headless        无头模式运行（默认有头）
+--out FILE        摘要同时写入指定文件（UTF-8）
+```
+
+规划中（未实现，勿依赖）：`login`（预热/刷新角色登录态缓存）、`doctor`（环境自检）。
+
 > PowerShell/CMD 下 `"#/oa/asset"` 写法可用；Git Bash 下该写法会被转换成
 > `#C:/Program Files/Git/...` 导致 404，探针会直接报错提示改写法。
 
@@ -204,7 +225,7 @@ python -m baibao autotest probe "#/oa/asset" --out summary.md --headless
 
 ## 排坑要点
 
-### 1. el-select 在弹窗内点不开
+### el-select 在弹窗内点不开
 
 **现象**：`el-select` 在 `el-dialog` 内，`locator.click()` / `force=True` / `page.mouse.click()`
 都无法展开下拉，或展开了但选不中。
@@ -218,13 +239,13 @@ python -m baibao autotest probe "#/oa/asset" --out summary.md --headless
   Chromium 系为 CDP `Input.dispatchMouseEvent`）完整触发
   `mouseMoved → mousePressed → mouseReleased` 链
 
-### 2. pytest-playwright 的 page fixture 不要用
+### pytest-playwright 的 page fixture 不要用
 
 装了 `pytest-playwright` 后它自动注册 `page` / `context` fixture。**不要用它们**，
 否则会触发上述事件兼容问题。本包的 `fixtures.browser` + 角色级 `admin_page` 已自管理，
 `baibao[autotest]` extra 也因此不再依赖 pytest-playwright（只用它的 CLI 选项时自行安装）。
 
-### 3. 登录态缓存失效
+### 登录态缓存失效
 
 `.auth/<role>.json` 默认 12 小时 TTL，过期自动重新登录。可调 `is_auth_valid(path, max_age_hours=...)`。
 缓存文件含 cookie，**勿提交到 git**，加入 `.gitignore`。

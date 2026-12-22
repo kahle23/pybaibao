@@ -35,6 +35,7 @@ from typing import Any
 from pykunlun.cli import CliContext, Command
 from pykunlun.util import logutil
 
+from baibao.cli.argtypes import positive_float, positive_int
 from baibao.net.web import (
     BROWSER_USER_AGENT,
     MAX_STREAM_TIERS,
@@ -53,50 +54,6 @@ log = logutil.getLogger(__name__)
 
 #: 报告默认输出目录（.baibao/tmp/ 约定为 baibao 命令运行时产物目录）
 DEFAULT_OUT_DIR = ".baibao/tmp/web_check"
-
-
-def _positive_int(value: str) -> int:
-    """
-    argparse 类型：正整数。
-
-    Args:
-        value: 命令行原始字符串。
-
-    Returns:
-        解析出的整数。
-
-    Raises:
-        argparse.ArgumentTypeError: 不是整数或不大于 0。
-    """
-    try:
-        number = int(value)
-    except ValueError:
-        raise argparse.ArgumentTypeError(f"应为正整数: {value!r}") from None
-    if number < 1:
-        raise argparse.ArgumentTypeError(f"应大于 0: {value!r}")
-    return number
-
-
-def _positive_float(value: str) -> float:
-    """
-    argparse 类型：正数（允许小数）。
-
-    Args:
-        value: 命令行原始字符串。
-
-    Returns:
-        解析出的浮点数。
-
-    Raises:
-        argparse.ArgumentTypeError: 不是数字或不大于 0。
-    """
-    try:
-        number = float(value)
-    except ValueError:
-        raise argparse.ArgumentTypeError(f"应为正数: {value!r}") from None
-    if number <= 0:
-        raise argparse.ArgumentTypeError(f"应大于 0: {value!r}")
-    return number
 
 
 def _parse_streams(value: str) -> tuple[int, ...]:
@@ -226,11 +183,11 @@ class WebCheckCommand(Command):
             help="要检测的 URL（建议带 scheme，如 https://...；缺省按 https）",
         )
         parser.add_argument(
-            "--runs", type=_positive_int, default=3,
+            "--runs", type=positive_int, default=3,
             help="首页计时 / 单流吞吐采样次数（默认 3）",
         )
         parser.add_argument(
-            "--ping-count", type=_positive_int, default=10,
+            "--ping-count", type=positive_int, default=10,
             help="ping 次数（默认 10）",
         )
         parser.add_argument(
@@ -238,7 +195,7 @@ class WebCheckCommand(Command):
             help=f"并发测试流数，逗号分隔（默认 4,8；每档 1~{MAX_STREAMS} 路，最多 {MAX_STREAM_TIERS} 档）",
         )
         parser.add_argument(
-            "--timeout", type=_positive_float, default=15.0,
+            "--timeout", type=positive_float, default=15.0,
             help="单请求超时秒数（默认 15）",
         )
         parser.add_argument(
